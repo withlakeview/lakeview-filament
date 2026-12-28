@@ -7,6 +7,7 @@ namespace Lakeview\Filament;
 use Filament\Support\Assets\AlpineComponent;
 use Filament\Support\Assets\Css;
 use Filament\Support\Facades\FilamentAsset;
+use Lakeview\Filament\Commands\SetupCommand;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -18,13 +19,15 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
             ->name('lakeview-filament')
             ->hasConfigFile()
             ->hasViews()
-            ->hasMigration('create_lakeview_status_copies_table');
+            ->hasMigration('create_lakeview_status_copies_table')
+            ->hasCommand(SetupCommand::class);
     }
 
     public function packageBooted(): void
     {
         FilamentAsset::register([
             AlpineComponent::make('video-field', __DIR__.'/../dist/video-field.js'),
+            AlpineComponent::make('video-column', __DIR__.'/../dist/video-column.js'),
             Css::make('lakeview', __DIR__.'/../dist/lakeview.css'),
         ], package: 'lakeview/filament');
     }

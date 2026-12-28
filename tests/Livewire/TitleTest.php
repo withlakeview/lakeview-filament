@@ -22,7 +22,7 @@ use Workbench\App\Models\Lesson;
 const PRESENT = ['title' => 'IMG_0042', 'tags' => ['knots', 'beginners'], 'description' => 'Filmed in May.', 'orientation' => 'portrait', 'status' => 'ready'];
 
 /** Lakeview gives each upload the next of these IDs. */
-function fakeLakeview(string ...$videoIds): void
+function fakeUploads(string ...$videoIds): void
 {
     Saloon::fake([
         CreateSessionRequest::class => Lakeview::sessionWithParts(total: 1, status: 201),
@@ -54,7 +54,7 @@ function renames(): array
 
 it('gives an uploaded Video the title of the lesson at the first save, and keeps the rest of its details', function () {
     signIn();
-    fakeLakeview('vid-1');
+    fakeUploads('vid-1');
     $page = editLesson($lesson = Lesson::factory()->create());
     upload($page);
 
@@ -74,7 +74,7 @@ it('gives an uploaded Video the title of the lesson at the first save, and keeps
 
 it('gives the title when the lesson is created', function () {
     signIn();
-    fakeLakeview('vid-1');
+    fakeUploads('vid-1');
     $page = Livewire::test(CreateLesson::class);
     upload($page);
 
@@ -85,7 +85,7 @@ it('gives the title when the lesson is created', function () {
 
 it('changes no title when a save is refused, and then the first good save counts', function () {
     signIn();
-    fakeLakeview('vid-1');
+    fakeUploads('vid-1');
     $page = editLesson();
     upload($page);
 
@@ -98,7 +98,7 @@ it('changes no title when a save is refused, and then the first good save counts
 
 it('changes nothing for an empty value, also at a later save', function () {
     signIn();
-    fakeLakeview('vid-1');
+    fakeUploads('vid-1');
     $page = editLesson(Lesson::factory()->create());
     upload($page, 'form.trailer_id');
 
@@ -110,7 +110,7 @@ it('changes nothing for an empty value, also at a later save', function () {
 
 it('cuts a title that is too long for Lakeview', function () {
     signIn();
-    fakeLakeview('vid-1');
+    fakeUploads('vid-1');
     $page = editLesson();
     upload($page, 'form.trailer_id');
 
@@ -121,7 +121,7 @@ it('cuts a title that is too long for Lakeview', function () {
 
 it('never renames a chosen Video, also after an upload in the same form', function () {
     signIn();
-    fakeLakeview('vid-1');
+    fakeUploads('vid-1');
     $page = editLesson($lesson = Lesson::factory()->create());
 
     upload($page);
@@ -135,7 +135,7 @@ it('never renames a chosen Video, also after an upload in the same form', functi
 
 it('does not believe a mark that the browser changed', function (string $mark) {
     signIn();
-    fakeLakeview();
+    fakeUploads();
 
     editLesson()->set('data.video_id', 'vid-2')->set('data.video_id_new_upload', $mark)->call('save')->assertHasNoFormErrors();
 
@@ -145,7 +145,7 @@ it('does not believe a mark that the browser changed', function (string $mark) {
 it('saves the lesson and writes to the log when the title cannot change', function () {
     Exceptions::fake();
     signIn();
-    fakeLakeview('vid-1');
+    fakeUploads('vid-1');
     $page = editLesson($lesson = Lesson::factory()->create());
     upload($page);
     Saloon::fake([
@@ -161,7 +161,7 @@ it('saves the lesson and writes to the log when the title cannot change', functi
 
 it('gives each Video of a form its own title', function () {
     signIn();
-    fakeLakeview('vid-lesson', 'vid-trailer', 'vid-first', 'vid-second');
+    fakeUploads('vid-lesson', 'vid-trailer', 'vid-first', 'vid-second');
     $page = editLesson($lesson = Lesson::factory()->create());
     $page->set('data.chapters', ['a' => ['title' => 'First'], 'b' => ['title' => 'Second']]);
     upload($page);
@@ -181,7 +181,7 @@ it('gives each Video of a form its own title', function () {
 
 it('does not rename the Video of a cloned item, and saves no mark in the JSON of a Repeater', function () {
     signIn();
-    fakeLakeview('vid-1');
+    fakeUploads('vid-1');
     $page = editLesson($lesson = Lesson::factory()->create());
     $page->set('data.clips', ['a' => ['title' => 'Original', 'video_id' => null]]);
     upload($page, 'form.clips.a.video_id');

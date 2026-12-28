@@ -205,10 +205,14 @@ export default function lakeviewVideo({
          */
         async ask(method, options = {}) {
             const page = this.$wire.__instance
+            let isJoined = false
             const stopWatching = this.$wire.$interceptMessage(
                 ({ message, cancel, onSend, onSuccess }) => {
                     const isRead = ({ params }) => READS.includes(params[1])
-                    if (![...message.actions].every(isRead)) return
+                    const actions = [...message.actions]
+                    if (!actions.some(isRead)) return
+                    isJoined = !actions.every(isRead)
+                    if (isJoined) return
 
                     let snapshot
                     onSend(() => (snapshot = page.snapshotEncoded))
@@ -222,6 +226,9 @@ export default function lakeviewVideo({
                 return null
             } finally {
                 stopWatching()
+                // Livewire put another call into the same message. This call stops the drawing of
+                // the page for the whole message, so ask for it now.
+                if (isJoined) this.$wire.$refresh()
             }
         },
 

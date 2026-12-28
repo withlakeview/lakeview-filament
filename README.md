@@ -1,8 +1,16 @@
 # Lakeview for Filament
 
-A form field for Filament that sends a video file to [Lakeview](https://withlakeview.com) and keeps its Video ID on your record.
+A form field for Filament that sends a video file to [Lakeview](https://withlakeview.com) and keeps its Video ID on your record, and a table column that shows its poster and status.
 
 This package is in development and is not published yet.
+
+## Setup
+
+```sh
+php artisan lakeview-filament:setup
+```
+
+The command checks your token (`LAKEVIEW_SDK_TOKEN`) and adds the migration of this package to your application. It asks before it runs the migration, and before it allows the address of your panel in Lakeview, so that the player works there. With `--no-interaction` it asks nothing: it checks, reports, and adds only the migration file. You can run it again at any time.
 
 ## Development
 

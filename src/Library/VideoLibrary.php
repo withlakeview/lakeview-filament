@@ -7,6 +7,7 @@ namespace Lakeview\Filament\Library;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Database\QueryException;
+use JsonException;
 use Lakeview\Sdk\Data\UploadSessionCompletedPartsData;
 use Lakeview\Sdk\Data\UploadSessionData;
 use Lakeview\Sdk\Data\UploadSessionPresignedUrlsData;
@@ -17,11 +18,13 @@ use Lakeview\Sdk\LakeviewException;
 use Lakeview\Sdk\Requests\Videos\GetRequest;
 use Lakeview\Sdk\Requests\Videos\ListRequest;
 use Lakeview\Sdk\Requests\Videos\UpdateRequest;
+use Saloon\Exceptions\Request\RequestException;
 use Saloon\Http\PendingRequest;
 use Saloon\Http\Response;
+use TypeError;
 
 /**
- * Every call to Lakeview, and the rules for them. It does not know Filament, so that a
+ * Every call to Lakeview for a form or a table, and the rules for them. It does not know Filament, so that a
  * package for another panel can use it too.
  *
  * `$owner` names the signed-in person. A reference works only for the owner who got it.
@@ -37,6 +40,12 @@ final readonly class VideoLibrary
         'mkv' => 'video/x-matroska',
         'ts' => 'video/mp2t',
     ];
+
+    /** How many Videos one load of a table asks for. */
+    private const int CHECKED_AT_ONCE = 10;
+
+    /** The last title and length stay. */
+    private const array MISSING_VALUES = ['status' => StatusCopy::MISSING, 'poster_url' => null];
 
     public function __construct(
         private Lakeview $lakeview,
@@ -215,6 +224,108 @@ final readonly class VideoLibrary
     }
 
     /**
+     * Asks Lakeview for the Videos that can still change, and keeps the answers as their Status
+     * Copies. It asks for 10 at most, those that waited longest first. All are asked at the
+     * same time, so a slow Lakeview costs 4 seconds in all, and not for each Video.
+     *
+     * @param  list<string>  $videoIds
+     * @return list<StatusCopy> Only of the Videos that Lakeview gave a clear answer for.
+     */
+    public function checkUnfinished(array $videoIds): array
+    {
+        $known = $this->lastKnownOf($videoIds);
+
+        $requests = collect($videoIds)
+            ->unique()
+            ->reject(static fn (string $videoId): bool => isset($known[$videoId]) && $known[$videoId]->isFinal())
+            ->sortBy(static fn (string $videoId): int => isset($known[$videoId]) ? $known[$videoId]->checked_at->getTimestamp() : 0)
+            ->take(self::CHECKED_AT_ONCE)
+            ->mapWithKeys(static fn (string $videoId): array => [$videoId => new GetRequest($videoId)])
+            ->all();
+
+        $checked = [];
+        $fault = null;
+
+        foreach ($this->askAtOnce($requests) as $videoId => $response) {
+            try {
+                $values = $this->readAnswer($requests[$videoId], $response);
+            } catch (LakeviewException $exception) {
+                $fault = $exception->retryable || $exception->kind === 'transport' ? $fault : $exception;
+
+                continue;
+            }
+
+            $copy = $known[$videoId] ?? new StatusCopy(['video_id' => (string) $videoId, 'title' => null, 'duration' => null]);
+            $checked[] = $copy->fill([...$values, 'checked_at' => now()]);
+        }
+
+        if ($fault !== null) {
+            report(BrokenSetup::from($fault));
+        }
+
+        $this->writeAll($checked);
+
+        return $checked;
+    }
+
+    /**
+     * @param  array<GetRequest>  $requests
+     * @return array<Response> With the keys of the requests. A request that got no answer is not in it.
+     */
+    private function askAtOnce(array $requests): array
+    {
+        $responses = [];
+
+        $this->impatientConnector()->pool(
+            $requests,
+            self::CHECKED_AT_ONCE,
+            static function (Response $response, int|string $key) use (&$responses): void {
+                $responses[$key] = $response;
+            },
+            static function (mixed $reason, int|string $key) use (&$responses): void {
+                // Saloon gives an answer with an error status as an exception.
+                if ($reason instanceof RequestException) {
+                    $responses[$key] = $reason->getResponse();
+                }
+            },
+        )->send()->wait();
+
+        return $responses;
+    }
+
+    /**
+     * @return array<string, mixed> The values for the Status Copy.
+     *
+     * @throws LakeviewException When the answer is not clear.
+     */
+    private function readAnswer(GetRequest $request, Response $response): array
+    {
+        if (! $response->successful()) {
+            $exception = LakeviewException::fromResponse($response);
+
+            return self::isMissing($exception) ? self::MISSING_VALUES : throw $exception;
+        }
+
+        try {
+            return $this->valuesOf($request->read($response));
+        } catch (JsonException|TypeError $exception) {
+            throw new LakeviewException('The answer is not from Lakeview.', 'transport', previous: $exception);
+        }
+    }
+
+    /** Tries once and does not wait long: a person waits, or the page asks again later. */
+    private function impatientConnector(): LakeviewConnector
+    {
+        $connector = $this->lakeview->connector();
+        $connector->tries = 1;
+        $connector->middleware()->onRequest(static function (PendingRequest $request): void {
+            $request->config()->merge(['connect_timeout' => 2, 'timeout' => 4]);
+        });
+
+        return $connector;
+    }
+
+    /**
      * A person waits for the save, so this tries once and does not wait long.
      *
      * @throws LakeviewException
@@ -245,33 +356,66 @@ final readonly class VideoLibrary
         }
     }
 
-    /** Tries once and does not wait long. */
-    private function impatientConnector(): LakeviewConnector
+    /**
+     * The Status Copies of many Videos, without a call to Lakeview. A Video without one is not
+     * in the answer.
+     *
+     * @param  list<string>  $videoIds
+     * @return array<string, StatusCopy> By Video ID.
+     */
+    public function lastKnownOf(array $videoIds): array
     {
-        $connector = $this->lakeview->connector();
-        $connector->tries = 1;
-        $connector->middleware()->onRequest(static function (PendingRequest $request): void {
-            $request->config()->merge(['connect_timeout' => 2, 'timeout' => 4]);
-        });
+        if ($videoIds === []) {
+            return [];
+        }
 
-        return $connector;
+        $copies = [];
+
+        foreach ($videoIds as $videoId) {
+            if (! self::canBeId($videoId)) {
+                $copies[$videoId] = self::notAnId($videoId);
+            }
+        }
+
+        try {
+            foreach (StatusCopy::findMany($videoIds) as $copy) {
+                $copies[$copy->video_id] = $copy;
+            }
+        } catch (QueryException $exception) {
+            report(BrokenSetup::noTable($exception));
+        }
+
+        return $copies;
+    }
+
+    private static function canBeId(string $videoId): bool
+    {
+        return preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $videoId) === 1;
+    }
+
+    private static function notAnId(string $videoId): StatusCopy
+    {
+        return new StatusCopy(['video_id' => $videoId, 'status' => StatusCopy::MISSING]);
     }
 
     private function read(string $videoId, LakeviewConnector $connector): StatusCopy
     {
         // The ID comes from a browser. It goes into an address, so only the form of an ID may pass.
-        if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $videoId) !== 1) {
-            return new StatusCopy(['video_id' => $videoId, 'status' => StatusCopy::MISSING]);
+        if (! self::canBeId($videoId)) {
+            return self::notAnId($videoId);
         }
 
         try {
             return $this->copyStatus($connector->ask(new GetRequest($videoId)));
         } catch (LakeviewException $exception) {
-            // Another 404 comes from a wrong address of the API, and says nothing about the Video.
-            return $exception->kind === 'resource_not_found'
-                ? $this->write($videoId, ['status' => StatusCopy::MISSING, 'poster_url' => null])
-                : throw $exception;
+            return self::isMissing($exception) ? $this->write($videoId, self::MISSING_VALUES) : throw $exception;
         }
+    }
+
+    /** Another 404 comes from a wrong address of the API, and says nothing about the Video. */
+    private static function isMissing(LakeviewException $exception): bool
+    {
+        return $exception->kind === 'resource_not_found';
     }
 
     private function copyStatus(VideoData $video): StatusCopy
@@ -279,7 +423,7 @@ final readonly class VideoLibrary
         return $this->write($video->id, $this->valuesOf($video));
     }
 
-    /** @return array<string, mixed> */
+    /** @return array{status: string, title: ?string, duration: ?int, poster_url: ?string} */
     private function valuesOf(VideoData $video): array
     {
         $playerUrl = rtrim((string) config('lakeview-filament.player_url'), '/');
@@ -308,6 +452,16 @@ final readonly class VideoLibrary
             report(BrokenSetup::noTable($exception));
 
             return new StatusCopy(['video_id' => $videoId, ...$values]);
+        }
+    }
+
+    /** @param  list<StatusCopy>  $copies */
+    private function writeAll(array $copies): void
+    {
+        try {
+            StatusCopy::upsert(array_map(static fn (StatusCopy $copy): array => $copy->getAttributes(), $copies), 'video_id');
+        } catch (QueryException $exception) {
+            report(BrokenSetup::noTable($exception));
         }
     }
 

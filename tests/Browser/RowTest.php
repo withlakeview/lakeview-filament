@@ -101,7 +101,7 @@ it('opens Save again when an item of a Repeater is removed during its upload', f
     dropFile($page, 'lesson.mp4', 4, $clip);
     $page->assertSee('Uploading, ')->assertSee('Uploading video...');
 
-    $page->script("document.querySelector('.fi-fo-repeater-item-header-end-actions button').click()");
+    $page->script('document.querySelector(\'.fi-fo-repeater-item [wire\\\\:click*="delete"]\').click()');
     $page->assertDontSee('Uploading, ')->press('Save changes')->assertSee('Saved');
 
     expect(array_column($lesson->refresh()->clips, 'video_id'))->toBe([null]);

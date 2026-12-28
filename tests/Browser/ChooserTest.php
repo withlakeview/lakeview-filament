@@ -103,6 +103,20 @@ it('replaces the Video with one from Lakeview, and keeps it when I close the win
     expect($lesson->refresh()->video_id)->toBe('vid-4');
 });
 
+it('works with the keyboard', function () {
+    signIn();
+    $this->standIn(['videos' => LIBRARY]);
+    $page = openLesson(Lesson::factory()->create(['video_id' => 'vid-1']))->assertSee('3:58, play');
+
+    $page->keys('.lakeview-video-buttons .fi-dropdown-trigger:visible button', 'Enter')
+        ->assertVisible('.fi-dropdown-panel:visible')
+        ->keys(".fi-dropdown-panel:visible .fi-dropdown-list-item:has-text('Choose from Lakeview')", 'Enter')
+        ->assertSee('Night sailing')
+        ->keys('.fi-modal-open input[type="search"]', 'Tab')
+        ->keys('.fi-modal-open .lakeview-video-cards button:focus', 'Enter')
+        ->assertMissing('.fi-modal-open')->assertSee('11:05, play');
+});
+
 it('only uploads when the developer hides the chooser', function () {
     signIn();
     $this->standIn(['videos' => LIBRARY]);

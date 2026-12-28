@@ -34,6 +34,8 @@ const defaults = {
     // Lakeview refuses the list of Videos, in the same way.
     refusesLists: null,
     videosPerPage: 25,
+    // How long Lakeview takes to tell the status of a Video, in milliseconds.
+    checkDelay: 0,
 }
 
 let settings, sessions, videos, calls, parts
@@ -209,10 +211,14 @@ const lakeview = {
     },
 }
 
-function answerLakeview(request, response, path, query, body) {
+async function answerLakeview(request, response, path, query, body) {
     const [, resource, id, action] = path.split('/')
     const route = [`/${resource}`, id && ':id', action].filter(Boolean).join('/')
     calls.push(`${request.method} ${route}`)
+
+    if (route === '/videos/:id' && settings.checkDelay) {
+        await new Promise((resolve) => setTimeout(resolve, settings.checkDelay))
+    }
 
     if (!request.headers.authorization) return send(response, ...refusal(401, 'unauthenticated'))
 

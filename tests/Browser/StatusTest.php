@@ -56,7 +56,7 @@ it('shows each status of Lakeview, and I can still save', function (string $stat
 
     $page = openLesson($lesson = lessonWithVideo());
 
-    $page->assertSee($text)->assertSee('Replace')->assertSee('Remove')->assertMissing('.lakeview-video-link')
+    $page->assertSee($text)->assertSee('Replace')->assertSee('Remove')->assertMissing('.lakeview-video-link:visible')
         ->fill('[id="form.title"]', 'New title')->press('Save changes')->assertSee('Saved');
     expect($lesson->refresh())->title->toBe('New title')->video_id->toBe('vid-1');
 })->with([
@@ -190,6 +190,26 @@ it('does not hold Save while a check waits for its answer', function () {
 
     expect(microtime(true) - $start)->toBeLessThan(1.2)->and(checks($this->standIn))->toBe(2);
 });
+
+it('does not lose a redraw of the page that starts together with a call that draws nothing', function (string $start) {
+    signIn();
+    $this->standIn(['videos' => ['vid-1' => [['status' => 'processing']]]]);
+    $page = openLesson(lessonWithVideo())->assertSee(PREPARING)->assertSee('Edit Lesson');
+
+    // Livewire sends two calls that start together as one.
+    $page->script("(() => {
+        const field = Alpine.\$data(document.getElementById('form.video_id'))
+        // A redraw brings the right heading back.
+        document.querySelector('.fi-header-heading').textContent = 'Old heading'
+        {$start}
+        queueMicrotask(() => field.\$wire.\$refresh())
+    })()");
+
+    $page->assertSee('Edit Lesson')->assertDontSee('Old heading');
+})->with([
+    'a check' => ['field.check()'],
+    'the list of the chooser' => ['field.openChooser()'],
+]);
 
 it('shows the last known status when Lakeview does not answer', function () {
     signIn();
