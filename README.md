@@ -202,7 +202,7 @@ The log has the cause and the fix of a broken setup. With `APP_DEBUG=true`, the 
 | What you see | What to do |
 | --- | --- |
 | "Video uploads aren't available right now." | Read the log, or run `php artisan lakeview-filament:setup`. |
-| The player says that it is not available on this site | Allow the exact address of the page in Lakeview, under **Settings**, then **Embed origins**. |
+| "This video is not embeddable on this site." | Allow the exact address of the page in Lakeview, under **Settings**, then **Embed origins**. |
 | The row or the column has no style, or does nothing | Run `php artisan filament:assets`. |
 | The upload stops, or there is no poster or player, on a site with a Content-Security-Policy | Allow `https://play.withlakeview.com` in `frame-src` and `img-src`, and in `connect-src` the storage address that the console of the browser names. |
 
