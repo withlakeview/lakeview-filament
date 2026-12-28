@@ -1,4 +1,5 @@
 import { forgetUpload, keepUpload, keptUpload } from './kept-uploads.js'
+import { callPage, readFromPage } from './livewire.js'
 import { Upload } from './upload.js'
 
 const CHECK_EVERY = 5000
@@ -219,38 +220,23 @@ export default function lakeviewVideo({
             timer = setTimeout(() => this.check(), Math.min(wait, LONGEST_WAIT))
         },
 
-        /**
-         * For the methods in `READS`. Null without an answer. The call runs next to the other
-         * ones, so that a slow Lakeview does not hold Save. Its answer brings the state of the
-         * form as it was when the call started, and that must not replace a newer one.
-         */
+        /** For the methods in `READS`. Null without an answer. */
         async ask(method, options = {}) {
-            const page = this.$wire.__instance
-            let isJoined = false
-            const stopWatching = this.$wire.$interceptMessage(
-                ({ message, cancel, onSend, onSuccess }) => {
-                    const isRead = ({ params }) => READS.includes(params[1])
-                    const actions = [...message.actions]
-                    if (!actions.some(isRead)) return
-                    isJoined = !actions.every(isRead)
-                    if (isJoined) return
-
-                    let snapshot
-                    onSend(() => (snapshot = page.snapshotEncoded))
-                    onSuccess(() => page.snapshotEncoded !== snapshot && cancel())
-                },
-            )
-
+            const isRead = ({ params }) => READS.includes(params[1])
             try {
-                return await this.$callSchemaComponentMethod(method, options, { async: true })
+                return await readFromPage(this.$wire, isRead, () =>
+                    this.$callSchemaComponentMethod(method, options, { async: true }),
+                )
             } catch {
                 return null
-            } finally {
-                stopWatching()
-                // Livewire put another call into the same message. This call stops the drawing of
-                // the page for the whole message, so ask for it now.
-                if (isJoined) this.$wire.$refresh()
             }
+        },
+
+        /** For the methods that change something. Rejects without an answer. */
+        change(method, options = {}) {
+            // The same object, and not only the same method: two fields can send at the same time.
+            const isThisCall = ({ params }) => params[2] === options
+            return callPage(isThisCall, () => this.$callSchemaComponentMethod(method, options))
         },
 
         openChooser() {
@@ -291,7 +277,7 @@ export default function lakeviewVideo({
             Object.assign(this.chooser, { isChoosing: true, problem: null })
             let answer = null
             try {
-                answer = await this.$callSchemaComponentMethod('chooseVideo', { videoId: id })
+                answer = await this.change('chooseVideo', { videoId: id })
             } catch (error) {
                 console.error(error)
             }
@@ -312,7 +298,7 @@ export default function lakeviewVideo({
         },
 
         async remove() {
-            const answer = await this.$callSchemaComponentMethod('removeVideo')
+            const answer = await this.change('removeVideo')
             if (!answer?.ok) console.error('The panel refused to remove the video.', answer)
         },
 
@@ -445,7 +431,7 @@ export default function lakeviewVideo({
         },
 
         server() {
-            const call = (method) => (argument) => this.$callSchemaComponentMethod(method, argument)
+            const call = (method) => (argument) => this.change(method, argument)
 
             return {
                 start: call('startUpload'),

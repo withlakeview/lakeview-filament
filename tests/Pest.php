@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Composer\InstalledVersions;
 use Lakeview\Filament\Tests\BrowserTestCase;
 use Lakeview\Filament\Tests\Support\StandIn;
 use Lakeview\Filament\Tests\TestCase;
@@ -89,4 +90,10 @@ function timesSent(StandIn $standIn): array
     ksort($times);
 
     return array_values($times);
+}
+
+/** In Livewire 3, under Filament 4, the calls of a page wait for each other. In Livewire 4, a check runs next to them. */
+function hasLivewire4(): bool
+{
+    return version_compare((string) InstalledVersions::getVersion('livewire/livewire'), '4', '>=');
 }

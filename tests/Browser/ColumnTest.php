@@ -87,7 +87,7 @@ it('opens and works when Lakeview cannot be reached', function () {
         ->click('.fi-pagination-items [rel="next"]')->assertSee('Lesson 11')->assertSee('Processing');
 });
 
-it('does not hold the table while a check waits, and a late answer does not bring the old table back', function () {
+it('does not bring the old table back with a late answer, or hold the table in Livewire 4', function () {
     signIn();
     $this->standIn(['videos' => failedVideos(12)]);
     lessonsInProcess(1, 12);
@@ -109,7 +109,7 @@ it('does not hold the table while a check waits, and a late answer does not brin
     $page->wait(0.5);
     $start = microtime(true);
     $page->click('.fi-pagination-items [rel="prev"]')->assertSee('Lesson 10');
-    expect(microtime(true) - $start)->toBeLessThan(2);
+    expect(microtime(true) - $start)->toBeLessThan(hasLivewire4() ? 2 : 4);
 
     $page->wait(4)->assertSee('Showing 1 to 10');
 });
@@ -122,11 +122,12 @@ it('shows the next page when I go there at the moment that the check starts', fu
     // Livewire sends two calls that start together as one.
     $page->script(<<<'JS'
         (() => {
-            const stop = Livewire.interceptAction(({ action }) => {
-                if (action.params[2] !== 'checkVideos') return
-                stop()
-                queueMicrotask(() => document.querySelector('.fi-pagination-items [rel="prev"] button').click())
-            })
+            const isCheck = ({ params }) => params[2] === 'checkVideos'
+            const goBack = () => document.querySelector('.fi-pagination-items [rel="prev"] button').click()
+            const stop = Livewire.interceptAction
+                ? Livewire.interceptAction(({ action }) => isCheck(action) && (stop(), queueMicrotask(goBack)))
+                : Livewire.hook('commit.pooling', ({ commits }) =>
+                    [...commits].some(({ calls }) => calls.some(isCheck)) && (stop(), goBack()))
         })()
     JS);
 

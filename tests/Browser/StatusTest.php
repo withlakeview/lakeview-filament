@@ -179,7 +179,7 @@ it('does not bring a removed Video back with a late answer', function () {
     expect($lesson->refresh()->video_id)->toBeNull()->and(checks($this->standIn))->toBe(2);
 });
 
-it('does not hold Save while a check waits for its answer', function () {
+it('saves while a check waits for its answer, and at once in Livewire 4', function () {
     signIn();
     $this->standIn(['videos' => ['vid-1' => [['status' => 'processing']]]]);
     $page = openLesson(lessonWithVideo())->assertSee(PREPARING);
@@ -188,7 +188,7 @@ it('does not hold Save while a check waits for its answer', function () {
     $start = microtime(true);
     $page->press('Save changes')->assertSee('Saved');
 
-    expect(microtime(true) - $start)->toBeLessThan(1.2)->and(checks($this->standIn))->toBe(2);
+    expect(microtime(true) - $start)->toBeLessThan(hasLivewire4() ? 1.2 : 4)->and(checks($this->standIn))->toBe(2);
 });
 
 it('does not lose a redraw of the page that starts together with a call that draws nothing', function (string $start) {

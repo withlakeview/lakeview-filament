@@ -1,3 +1,5 @@
+import { readFromPage } from './livewire.js'
+
 // The cells that wait for their check, for each table on the page.
 const waiting = new WeakMap()
 
@@ -23,49 +25,26 @@ export default function lakeviewVideoColumn({ videoId, column, recordKey }) {
     }
 }
 
-/**
- * The call runs next to the other calls of the page, so a slow Lakeview does not hold the
- * table. Its answer brings the state of the table as it was when the call started, and that
- * must not replace a newer one.
- */
 async function check(page, column, recordKey, cells) {
-    const isThisCheck = ({ params }) =>
-        params[0] === column && params[1] === recordKey && params[2] === 'checkVideos'
+    const params = [column, recordKey, 'checkVideos']
+    const isThisCheck = (action) => params.every((param, index) => action.params[index] === param)
+    const call = () =>
+        window.Livewire.fireAction
+            ? window.Livewire.fireAction(page, 'callTableColumnMethod', params, { async: true })
+            : page.$wire.callTableColumnMethod(...params)
 
-    let isAlone = true
-    const stopWatching = page.$wire.$interceptMessage(({ message, cancel, onSend, onSuccess }) => {
-        const actions = [...message.actions]
-        if (!actions.some(isThisCheck)) return
-
-        isAlone = actions.every(isThisCheck)
-        let snapshot
-        onSend(() => (snapshot = page.snapshotEncoded))
-        onSuccess(({ payload }) => {
-            // The new content is correct for its Video, also after the table changed.
-            const checked = payload.effects.returns?.[actions.findIndex(isThisCheck)] ?? []
-            for (const { id, html } of checked) {
-                for (const { videoId, element } of cells) {
-                    if (videoId === id) element.innerHTML = html
-                }
+    // The new content is correct for its Video, also after the table changed.
+    const showContent = (checked) => {
+        for (const { id, html } of checked ?? []) {
+            for (const { videoId, element } of cells) {
+                if (videoId === id) element.innerHTML = html
             }
-            if (isAlone && page.snapshotEncoded !== snapshot) cancel()
-        })
-    })
-
-    try {
-        await Livewire.fireAction(
-            page,
-            'callTableColumnMethod',
-            [column, recordKey, 'checkVideos'],
-            { async: true },
-        )
-    } catch {
-        // The cells keep the last known status.
-    } finally {
-        stopWatching()
+        }
     }
 
-    // Livewire put another call, such as a change of the page, into the same message. The
-    // check stops the drawing of the table for the whole message, so ask for it now.
-    if (!isAlone) page.$wire.$refresh()
+    try {
+        await readFromPage(page.$wire, isThisCheck, call, showContent)
+    } catch {
+        // The cells keep the last known status.
+    }
 }
