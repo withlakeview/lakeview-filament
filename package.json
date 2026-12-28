@@ -1,0 +1,14 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild resources/js/video-field.js --bundle --format=esm --target=es2022 --minify --outdir=dist",
+    "format": "prettier --write resources/js tests",
+    "format:check": "prettier --check resources/js tests"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright": "~1.65.0",
+    "prettier": "^3.10.3"
+  }
+}

@@ -1,0 +1,25 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lakeview\Filament;
+
+use Filament\Support\Assets\AlpineComponent;
+use Filament\Support\Facades\FilamentAsset;
+use Spatie\LaravelPackageTools\Package;
+use Spatie\LaravelPackageTools\PackageServiceProvider;
+
+class LakeviewFilamentServiceProvider extends PackageServiceProvider
+{
+    public function configurePackage(Package $package): void
+    {
+        $package->name('lakeview-filament')->hasConfigFile()->hasViews();
+    }
+
+    public function packageBooted(): void
+    {
+        FilamentAsset::register([
+            AlpineComponent::make('video-field', __DIR__.'/../dist/video-field.js'),
+        ], package: 'lakeview/filament');
+    }
+}

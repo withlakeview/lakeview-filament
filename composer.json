@@ -1,0 +1,86 @@
+{
+    "name": "lakeview/filament",
+    "description": "A video field and a table column for Filament, with uploads to Lakeview.",
+    "keywords": [
+        "lakeview",
+        "filament",
+        "laravel",
+        "video",
+        "upload"
+    ],
+    "homepage": "https://withlakeview.com",
+    "license": "MIT",
+    "require": {
+        "php": "^8.3",
+        "filament/filament": "^5.12",
+        "illuminate/contracts": "^12.0 || ^13.0",
+        "illuminate/support": "^12.0 || ^13.0",
+        "lakeview/laravel-sdk": "^0.18",
+        "lakeview/php-sdk": "^0.18",
+        "spatie/laravel-package-tools": "^1.93"
+    },
+    "require-dev": {
+        "larastan/larastan": "^3.0",
+        "laravel/pint": "^1.18",
+        "orchestra/testbench": "^10.0 || ^11.0",
+        "pestphp/pest": "^4.0",
+        "pestphp/pest-plugin-browser": "^4.3",
+        "pestphp/pest-plugin-livewire": "^4.1",
+        "saloonphp/laravel-plugin": "^4.3 || ^5.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "Lakeview\\Filament\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Lakeview\\Filament\\Tests\\": "tests/",
+            "Workbench\\App\\": "workbench/app/",
+            "Workbench\\Database\\Factories\\": "workbench/database/factories/",
+            "Workbench\\Database\\Seeders\\": "workbench/database/seeders/"
+        }
+    },
+    "scripts": {
+        "post-autoload-dump": [
+            "@php vendor/bin/testbench package:purge-skeleton --ansi",
+            "@php vendor/bin/testbench package:discover --ansi"
+        ],
+        "demo:build": "@php vendor/bin/testbench workbench:build --ansi",
+        "demo": [
+            "Composer\\Config::disableProcessTimeout",
+            "@putenv PHP_CLI_SERVER_WORKERS=4",
+            "@php vendor/bin/testbench serve --ansi"
+        ],
+        "test": [
+            "Composer\\Config::disableProcessTimeout",
+            "pest"
+        ],
+        "format": [
+            "pint --parallel",
+            "npm run format"
+        ],
+        "check": [
+            "pint --parallel --test",
+            "phpstan analyse --no-progress --memory-limit=1G",
+            "npm run format:check",
+            "npm run build",
+            "git diff --exit-code -- dist"
+        ]
+    },
+    "config": {
+        "sort-packages": true,
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "Lakeview\\Filament\\LakeviewFilamentServiceProvider"
+            ]
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

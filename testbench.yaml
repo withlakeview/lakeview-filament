@@ -1,0 +1,27 @@
+laravel: '@testbench'
+
+providers:
+  - Lakeview\Filament\LakeviewFilamentServiceProvider
+  - Workbench\App\Providers\AdminPanelProvider
+
+env:
+  APP_NAME: "Lakeview demo"
+  # Without this address, the SDK would call the production Lakeview.
+  LAKEVIEW_SDK_BASE_URL: "https://lakeview.example/api/v1"
+  LAKEVIEW_PLAYER_URL: "https://player.example"
+
+migrations:
+  - workbench/database/migrations
+
+seeders:
+  - Workbench\Database\Seeders\DatabaseSeeder
+
+workbench:
+  start: /admin
+  build:
+    - create-sqlite-db
+    # Also runs the seeders above.
+    - migrate-fresh
+    - filament:assets
+  discovers:
+    factories: true

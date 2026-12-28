@@ -1,0 +1,12 @@
+/.scratch export-ignore
+/docs export-ignore
+/tests export-ignore
+/workbench export-ignore
+/resources/js export-ignore
+/testbench.yaml export-ignore
+/phpunit.xml export-ignore
+/phpstan.neon export-ignore
+/pint.json export-ignore
+/package.json export-ignore
+/package-lock.json export-ignore
+/.prettierrc.json export-ignore

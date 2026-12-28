@@ -3,3 +3,6 @@
 /vendor
 /node_modules
 /.worktrees
+/composer.lock
+/.cache
+/tests/Browser/Screenshots
