@@ -2,7 +2,7 @@
 
 A form field for Filament that sends a video file to [Lakeview](https://withlakeview.com) and keeps its Video ID on your record, and a table column that shows the poster and the status of the Video.
 
-This package is in development and is not published yet. Until Lakeview's production storage accepts uploads from other sites, an upload works only with a local Lakeview.
+This package is in development and is not on Packagist yet. Until Lakeview's production storage accepts uploads from other sites, an upload works only with a local Lakeview.
 
 - [Quick start](#quick-start)
 - [Install](#install)
@@ -331,3 +331,7 @@ Open `/admin` on the address that it prints. Sign in as `editor@example.com`, or
 The demo uses the local Lakeview at `https://lakeview.example`, never the production one: see `testbench.yaml`. The player works only on a site that your Team in Lakeview allows, for example `http://localhost:8000`.
 
 `composer demo:build` empties the demo's database. Run it again after `composer install` or `composer update`, because they remove that database.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
