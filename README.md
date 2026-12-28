@@ -4,6 +4,7 @@ A form field for Filament that sends a video file to [Lakeview](https://withlake
 
 This package is in development and is not published yet. Until Lakeview's production storage accepts uploads from other sites, an upload works only with a local Lakeview.
 
+- [Quick start](#quick-start)
 - [Install](#install)
 - [The field](#the-field)
 - [The column](#the-column)
@@ -12,6 +13,61 @@ This package is in development and is not published yet. Until Lakeview's produc
 - [When something is wrong](#when-something-is-wrong)
 - [Development](#development)
 
+## Quick start
+
+This adds a Video to a `Lesson`. Each step has its details below.
+
+1. [Install the package](#install), set `LAKEVIEW_SDK_TOKEN` in `.env`, and run `php artisan lakeview-filament:setup`.
+2. Add a column for the Video ID, and run `php artisan migrate`:
+
+   ```php
+   Schema::table('lessons', function (Blueprint $table) {
+       $table->string('video_id')->nullable();
+   });
+   ```
+
+3. If the model has a `$fillable` list, add `video_id` to it.
+4. Add the field to the form, `app/Filament/Resources/Lessons/Schemas/LessonForm.php`:
+
+   ```php
+   use Filament\Forms\Components\TextInput;
+   use Filament\Schemas\Schema;
+   use Lakeview\Filament\Forms\LakeviewVideo;
+
+   public static function configure(Schema $schema): Schema
+   {
+       return $schema->components([
+           TextInput::make('title')->required(),
+           LakeviewVideo::make('video_id')
+               ->label('Video')
+               ->titleFrom('title')
+               ->columnSpanFull(),
+       ]);
+   }
+   ```
+
+5. Add the column to the table, `app/Filament/Resources/Lessons/Tables/LessonsTable.php`:
+
+   ```php
+   use Filament\Actions\EditAction;
+   use Filament\Tables\Columns\TextColumn;
+   use Filament\Tables\Table;
+   use Lakeview\Filament\Tables\LakeviewVideoColumn;
+
+   public static function configure(Table $table): Table
+   {
+       return $table
+           ->columns([
+               LakeviewVideoColumn::make('video_id')->label('Video'),
+               TextColumn::make('title')->searchable(),
+           ])
+           ->recordActions([EditAction::make()]);
+   }
+   ```
+
+6. Open a lesson in your panel, drop a video file on the row, and save.
+7. [Show the Video on your site](#show-the-video-on-your-site).
+
 ## Install
 
 You need PHP 8.3 or later, Laravel 12 or 13, a [Filament panel](https://filamentphp.com/docs/introduction/installation) (4.17 or later, or 5.12 or later), and a Lakeview account.
@@ -19,6 +75,8 @@ You need PHP 8.3 or later, Laravel 12 or 13, a [Filament panel](https://filament
 ```sh
 composer require lakeview/filament
 ```
+
+The package is not on Packagist yet, so this command does not find it today. Until then, [install it from a directory](#install-from-a-directory).
 
 In Lakeview, open **Settings**, then **API tokens**, and make a token with the scope `mcp` or `full`. The scope `mcp` cannot delete Videos. Put the token in the `.env` file of your application, and check that `APP_URL` is the address of your site as the browser shows it, with its port:
 
@@ -49,19 +107,31 @@ The command checks your token and adds the migration of this package to your app
 
 3. In Lakeview, open **Settings**, then **Embed origins**, and add the address of your panel, for example `https://example.com`. The player works only on the addresses in this list. `http://localhost:8000` and `http://127.0.0.1:8000` are two addresses.
 
+### Install from a directory
+
+Run this in your application. The path is the one to this repository, here next to your application:
+
+```sh
+composer config repositories.lakeview-filament path ../lakeview-filament
+composer require "lakeview/filament:@dev"
+```
+
+Composer links the directory, so a change in it works in your application at once. After a change to `dist`, run `php artisan filament:assets`.
+
+To use a local Lakeview, set its addresses before you run the setup command. Without them, your application calls the production Lakeview:
+
+```env
+LAKEVIEW_SDK_BASE_URL=https://lakeview.example/api/v1
+LAKEVIEW_PLAYER_URL=https://player.example
+```
+
+### On your production server
+
 On your production server, run `php artisan migrate`, set the token, and allow the address of that site too.
 
 ## The field
 
-The record keeps the Video ID in a column of its own. Add one, as a string that can be empty:
-
-```php
-Schema::table('lessons', function (Blueprint $table) {
-    $table->string('video_id')->nullable();
-});
-```
-
-If your model has a list of `$fillable` attributes, add `video_id` to it. Then add the field to the form of your resource:
+The record keeps the Video ID in a string column of its own that can be empty: see the [quick start](#quick-start). Add the field to the form of your resource:
 
 ```php
 use Lakeview\Filament\Forms\LakeviewVideo;
