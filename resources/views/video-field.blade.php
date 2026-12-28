@@ -17,6 +17,12 @@
                     uploadKey: @js($getUnfinishedUploadKey()),
                 })"
         x-on:lakeview-video-renamed.window="rename($event.detail)"
+        {{-- Filament says this after "Create & create another", when it emptied the form. --}}
+        x-on:reset-schema-component-state.window="
+            $event.detail.livewireId === $wire.id
+            && $event.detail.schemaKey === @js($field->getRootContainer()->getKey())
+            && leaveUpload()
+        "
         wire:ignore
         wire:key="{{ $getLivewireKey() }}.lakeview-video.{{ $isEditable ? 'enabled' : 'disabled' }}"
         @if ($isEditable)

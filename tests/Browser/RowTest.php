@@ -58,6 +58,22 @@ it('does not create a lesson while its video is uploading', function () {
     expect(Lesson::count())->toBe(0);
 });
 
+it('starts the next lesson with an empty row after an upload that stopped', function () {
+    signIn();
+    $this->standIn(['parts' => [1 => ['status' => 403, 'times' => 2]]]);
+    $page = visit('/admin/lessons/create')->assertPresent('[id="form.video_id"]');
+    $page->fill('[id="form.title"]', 'First');
+    dropFile($page, 'first.mp4', 4);
+    $page->assertSee(NOT_FINISHED)->press('Create & create another')
+        ->assertSee('No video yet')->assertDontSee(NOT_FINISHED)->assertDontSee('Try again');
+
+    $page->fill('[id="form.title"]', 'Second');
+    dropFile($page, 'second.mp4', 4);
+    $page->assertSee(PREPARING)->press('Create & create another')->assertSee('No video yet')->assertDontSee(PREPARING);
+
+    expect(Lesson::pluck('video_id', 'title')->all())->toBe(['First' => null, 'Second' => $this->standIn->videoIds()[0]]);
+});
+
 it('cancels the upload, also in Lakeview', function () {
     signIn();
     $this->standIn(['parts' => [2 => ['delay' => 5000]]]);

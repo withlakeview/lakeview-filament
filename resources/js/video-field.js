@@ -387,16 +387,22 @@ export default function lakeviewVideo({
             else if (this.state) this.startChecks()
         },
 
+        /** Empties the row. The browser keeps the upload, so that this form offers it at the next visit. */
+        leaveUpload() {
+            upload?.stop()
+            upload = null
+            unfinished = null
+            this.step = null
+            this.problem = {}
+            this.unlockSave()
+        },
+
         dropUpload() {
             const cancelling = unfinished
                 ? this.server().cancel({ reference: unfinished.reference })
                 : upload?.cancel()
-            upload = null
-            unfinished = null
             forgetUpload(uploadKey)
-            this.step = null
-            this.problem = {}
-            this.unlockSave()
+            this.leaveUpload()
             // Lakeview removes an upload that it could not cancel after 24 hours.
             cancelling?.catch((error) => console.error(error))
         },
