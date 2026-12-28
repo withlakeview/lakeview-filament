@@ -4,6 +4,14 @@ A form field for Filament that sends a video file to [Lakeview](https://withlake
 
 This package is in development and is not published yet.
 
+## Setup
+
+```sh
+php artisan lakeview-filament:setup
+```
+
+The command checks your token (`LAKEVIEW_SDK_TOKEN`) and adds the migration of this package to your application. It asks before it runs the migration, and before it allows the address of your panel in Lakeview, so that the player works there. With `--no-interaction` it asks nothing: it checks, reports, and adds only the migration file. You can run it again at any time.
+
 ## Development
 
 You need PHP 8.3 or later, Node 22 or later, and one download of the test browser.

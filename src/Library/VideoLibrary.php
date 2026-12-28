@@ -22,7 +22,7 @@ use Saloon\Http\Response;
 use TypeError;
 
 /**
- * Every call to Lakeview, and the rules for them. It does not know Filament, so that a
+ * Every call to Lakeview for a form or a table, and the rules for them. It does not know Filament, so that a
  * package for another panel can use it too.
  *
  * `$owner` names the signed-in person. A reference works only for the owner who got it.
