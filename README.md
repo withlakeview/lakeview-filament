@@ -39,4 +39,4 @@ Open `/admin` on the address that it prints. Sign in as `editor@example.com`, or
 
 The demo uses the local Lakeview at `https://lakeview.example`, never the production one: see `testbench.yaml`. The player works only on a site that your Team in Lakeview allows, for example `http://localhost:8000`.
 
-`composer demo:build` empties the demo's database.
+`composer demo:build` empties the demo's database. Run it again after `composer install` or `composer update`, because they remove that database.

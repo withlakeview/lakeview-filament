@@ -46,9 +46,13 @@
             "@php vendor/bin/testbench package:purge-skeleton --ansi",
             "@php vendor/bin/testbench package:discover --ansi"
         ],
-        "demo:build": "@php vendor/bin/testbench workbench:build --ansi",
+        "demo:build": [
+            "@php vendor/bin/testbench package:sync-skeleton --ansi",
+            "@php vendor/bin/testbench workbench:build --ansi"
+        ],
         "demo": [
             "Composer\\Config::disableProcessTimeout",
+            "@php vendor/bin/testbench package:sync-skeleton --ansi @no_additional_args",
             "@putenv PHP_CLI_SERVER_WORKERS=4",
             "@php vendor/bin/testbench serve --ansi"
         ],
