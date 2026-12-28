@@ -7,6 +7,7 @@ namespace Lakeview\Filament\Library;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Str;
 use JsonException;
 use Lakeview\Sdk\Data\UploadSessionCompletedPartsData;
 use Lakeview\Sdk\Data\UploadSessionData;
@@ -29,6 +30,12 @@ use TypeError;
  * package for another panel can use it too.
  *
  * `$owner` names the signed-in person. A reference works only for the owner who got it.
+ *
+ * `LocalFile` is what the browser knows of a file, with the time in milliseconds. `MissingParts`
+ * has an address for each part that storage does not have.
+ *
+ * @phpstan-type LocalFile array{name: string, size: int, lastChanged: ?int}
+ * @phpstan-type MissingParts array{partSize: int, parts: list<array{number: int, url: string}>}
  */
 final readonly class VideoLibrary
 {
@@ -45,47 +52,50 @@ final readonly class VideoLibrary
     /** How many Videos one load of a table asks for. */
     private const int CHECKED_AT_ONCE = 10;
 
+    /** How many letters Lakeview takes in a title, and in a search for one. */
+    private const int LONGEST_TITLE = 255;
+
     /** The last title and length stay. */
     private const array MISSING_VALUES = ['status' => StatusCopy::MISSING, 'poster_url' => null];
 
     public function __construct(
         private Lakeview $lakeview,
         private StringEncrypter $encrypter,
+        private string $playerUrl,
+        private string $howToAddTable,
     ) {}
 
     /**
      * The reference also holds what is known of the file. The browser keeps it, and only the
      * owner can read the name of the file from it: see `findUnfinishedUpload`.
      *
-     * @param  ?int  $lastChanged  As the browser gives it, in milliseconds.
+     * @param  LocalFile  $file
      * @return array{reference: string, partSize: int, parts: list<array{number: int, url: string}>}
      *
      * @throws LakeviewException
-     * @throws UploadProblem
+     * @throws VideoProblem
      */
-    public function startUpload(string $fileName, int $fileSize, ?int $lastChanged, string $owner): array
+    public function startUpload(array $file, string $owner): array
     {
-        $ending = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
+        $ending = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
 
         if (! isset(self::CONTENT_TYPES[$ending])) {
-            throw UploadProblem::notAccepted("Lakeview doesn't accept this file type. Use MP4, MOV, MKV, WebM or TS.");
+            throw VideoProblem::notAccepted("Lakeview doesn't accept this file type. Use MP4, MOV, MKV, WebM or TS.");
         }
 
-        if ($fileSize < 1) {
-            throw UploadProblem::notAccepted('This file is empty.');
+        if ($file['size'] < 1) {
+            throw VideoProblem::notAccepted('This file is empty.');
         }
 
         try {
             $session = $this->lakeview()->uploads()->createSession([
-                'file_name' => $fileName,
-                'file_size' => $fileSize,
+                'file_name' => $file['name'],
+                'file_size' => $file['size'],
                 'content_type' => self::CONTENT_TYPES[$ending],
             ]);
         } catch (LakeviewException $exception) {
             throw $this->findRefusalOfFile($exception) ?? $exception;
         }
-
-        $file = ['name' => $fileName, 'size' => $fileSize, 'lastChanged' => $lastChanged];
 
         return ['reference' => $this->seal($session->id, $file, $owner), ...$this->partsToSend($session)];
     }
@@ -94,9 +104,9 @@ final readonly class VideoLibrary
      * The file of an Unfinished Upload. Lakeview is asked first, so that nobody looks for a
      * large file in vain. Without a clear answer the upload is offered: `resumeUpload` asks again.
      *
-     * @return array{name: string, size: int, lastChanged: ?int}
+     * @return LocalFile
      *
-     * @throws UploadProblem
+     * @throws VideoProblem
      */
     public function findUnfinishedUpload(string $reference, string $owner): array
     {
@@ -105,21 +115,21 @@ final readonly class VideoLibrary
         try {
             $status = $this->impatientConnector()->ask(new GetSessionRequest($sessionId))->status;
         } catch (LakeviewException $exception) {
-            return self::isMissing($exception) ? throw UploadProblem::ended('expired', $exception) : $file;
+            return self::isMissing($exception) ? throw VideoProblem::ended('expired', $exception) : $file;
         }
 
         // A completed one can still give its Video.
-        return in_array($status, ['uploading', 'finalizing', 'completed'], true) ? $file : throw UploadProblem::ended($status);
+        return in_array($status, ['uploading', 'finalizing', 'completed'], true) ? $file : throw VideoProblem::ended($status);
     }
 
     /**
      * New addresses for the parts that storage does not have. There are none when Lakeview
      * has the whole file: `finishUpload` then gives the Video.
      *
-     * @return array{partSize: int, parts: list<array{number: int, url: string}>}
+     * @return MissingParts
      *
      * @throws LakeviewException
-     * @throws UploadProblem
+     * @throws VideoProblem
      */
     public function resumeUpload(string $reference, string $owner): array
     {
@@ -129,7 +139,7 @@ final readonly class VideoLibrary
             return $this->partsToSend($this->lakeview()->uploads()->resumeSession($sessionId));
         } catch (LakeviewException $exception) {
             if ($exception->status === 404) {
-                throw UploadProblem::ended('expired', $exception);
+                throw VideoProblem::ended('expired', $exception);
             }
 
             if ($exception->status !== 409) {
@@ -140,15 +150,15 @@ final readonly class VideoLibrary
 
             return match ($session->status) {
                 'completed', 'finalizing' => ['partSize' => $session->partSize, 'parts' => []],
-                'uploading' => throw UploadProblem::notYet('Lakeview could not resume the upload yet.', $exception),
-                default => throw UploadProblem::ended($session->status, $exception),
+                'uploading' => throw VideoProblem::notYet('Lakeview could not resume the upload yet.', $exception),
+                default => throw VideoProblem::ended($session->status, $exception),
             };
         }
     }
 
     /**
      * @throws LakeviewException
-     * @throws UploadProblem
+     * @throws VideoProblem
      */
     public function cancelUpload(string $reference, string $owner): void
     {
@@ -169,7 +179,7 @@ final readonly class VideoLibrary
      * upload returns the same Video.
      *
      * @throws LakeviewException
-     * @throws UploadProblem
+     * @throws VideoProblem
      */
     public function finishUpload(string $reference, string $owner): string
     {
@@ -180,7 +190,7 @@ final readonly class VideoLibrary
             $session = $this->lakeview()->uploads()->resumeSession($sessionId);
         } catch (LakeviewException $exception) {
             return match ($exception->status) {
-                404 => throw UploadProblem::ended('expired', $exception),
+                404 => throw VideoProblem::ended('expired', $exception),
                 409 => $this->videoOf($sessionId, $exception),
                 default => throw $exception,
             };
@@ -189,7 +199,7 @@ final readonly class VideoLibrary
         $stored = $session->completedParts ?? [];
 
         if (count($stored) !== $session->totalParts) {
-            throw UploadProblem::notYet(count($stored)." of {$session->totalParts} parts are stored.");
+            throw VideoProblem::notYet(count($stored)." of {$session->totalParts} parts are stored.");
         }
 
         try {
@@ -212,6 +222,7 @@ final readonly class VideoLibrary
      */
     public function listReady(string $search, int $page): array
     {
+        $search = Str::substr($search, 0, self::LONGEST_TITLE);
         $request = new ListRequest(search: $search === '' ? null : $search, status: 'ready');
         $request->query()->add('page', $page);
 
@@ -229,6 +240,22 @@ final readonly class VideoLibrary
             ),
             'hasMore' => $page < $lastPage,
         ];
+    }
+
+    /**
+     * The Video for a record. Only one that is ready can be chosen, and a list that a person
+     * chose from can be old, or changed in the browser.
+     *
+     * @throws LakeviewException
+     * @throws VideoProblem
+     */
+    public function choose(string $videoId): StatusCopy
+    {
+        $copy = $this->check($videoId);
+
+        return $copy->status === 'ready'
+            ? $copy
+            : throw VideoProblem::notAccepted("This video isn't ready any more. Choose another one.");
     }
 
     /**
@@ -260,7 +287,7 @@ final readonly class VideoLibrary
      * @param  list<string>  $videoIds
      * @return list<StatusCopy> Only of the Videos that Lakeview gave a clear answer for.
      */
-    public function checkUnfinished(array $videoIds): array
+    public function checkNotFinal(array $videoIds): array
     {
         $known = $this->lastKnownOf($videoIds);
 
@@ -291,7 +318,7 @@ final readonly class VideoLibrary
             try {
                 $values = $this->readAnswer($requests[$videoId], $response);
             } catch (LakeviewException $exception) {
-                $fault = $exception->retryable || $exception->kind === 'transport' ? $fault : $exception;
+                $fault = BrokenSetup::tryFrom($exception) ?? $fault;
 
                 continue;
             }
@@ -301,7 +328,7 @@ final readonly class VideoLibrary
         }
 
         if ($fault !== null) {
-            report(BrokenSetup::from($fault));
+            report($fault);
         }
 
         $this->writeAll($checked);
@@ -386,7 +413,7 @@ final readonly class VideoLibrary
 
         // Lakeview replaces all of these, and empties the ones that are not in the call.
         $this->copyStatus($connector->ask(new UpdateRequest($videoId, [
-            'title' => $title,
+            'title' => Str::substr($title, 0, self::LONGEST_TITLE),
             'tags' => $video->tags,
             'description' => $video->description,
             'orientation' => $video->orientation,
@@ -399,7 +426,7 @@ final readonly class VideoLibrary
         try {
             return StatusCopy::find($videoId);
         } catch (QueryException $exception) {
-            report(BrokenSetup::noTable($exception));
+            report(BrokenSetup::noTable($exception, $this->howToAddTable));
 
             return null;
         }
@@ -431,7 +458,7 @@ final readonly class VideoLibrary
                 $copies[$copy->video_id] = $copy;
             }
         } catch (QueryException $exception) {
-            report(BrokenSetup::noTable($exception));
+            report(BrokenSetup::noTable($exception, $this->howToAddTable));
         }
 
         return $copies;
@@ -475,14 +502,12 @@ final readonly class VideoLibrary
     /** @return array{status: string, title: ?string, duration: ?int, poster_url: ?string} */
     private function valuesOf(VideoData $video): array
     {
-        $playerUrl = rtrim((string) config('lakeview-filament.player_url'), '/');
-
         return [
             'status' => $video->status,
             'title' => $video->title,
             'duration' => $video->duration,
             // The address in the answer can stop working. This one lasts.
-            'poster_url' => $video->thumbnailUrl === null ? null : "{$playerUrl}/embed/{$video->id}/poster",
+            'poster_url' => $video->thumbnailUrl === null ? null : "{$this->playerUrl}/embed/{$video->id}/poster",
         ];
     }
 
@@ -498,7 +523,7 @@ final readonly class VideoLibrary
         try {
             return StatusCopy::updateOrCreate(['video_id' => $videoId], $values);
         } catch (QueryException $exception) {
-            report(BrokenSetup::noTable($exception));
+            report(BrokenSetup::noTable($exception, $this->howToAddTable));
 
             return new StatusCopy(['video_id' => $videoId, ...$values]);
         }
@@ -510,11 +535,11 @@ final readonly class VideoLibrary
         try {
             StatusCopy::upsert(array_map(static fn (StatusCopy $copy): array => $copy->getAttributes(), $copies), 'video_id');
         } catch (QueryException $exception) {
-            report(BrokenSetup::noTable($exception));
+            report(BrokenSetup::noTable($exception, $this->howToAddTable));
         }
     }
 
-    /** @return array{partSize: int, parts: list<array{number: int, url: string}>} */
+    /** @return MissingParts */
     private function partsToSend(UploadSessionData $session): array
     {
         return [
@@ -526,12 +551,12 @@ final readonly class VideoLibrary
         ];
     }
 
-    private function findRefusalOfFile(LakeviewException $exception): ?UploadProblem
+    private function findRefusalOfFile(LakeviewException $exception): ?VideoProblem
     {
         return match ($exception->status) {
-            402 => UploadProblem::notAccepted('Your Lakeview plan has no room for this video.', $exception),
+            402 => VideoProblem::notAccepted('Your Lakeview plan has no room for this video.', $exception),
             // Lakeview says which limit of the plan the file does not meet.
-            422 => UploadProblem::notAccepted($exception->detail ?? "Lakeview doesn't accept this file.", $exception),
+            422 => VideoProblem::notAccepted($exception->detail ?? "Lakeview doesn't accept this file.", $exception),
             default => null,
         };
     }
@@ -556,34 +581,34 @@ final readonly class VideoLibrary
 
         return match ($session->status) {
             'completed' => $session->videoId ?? throw $cause,
-            'uploading', 'finalizing' => throw UploadProblem::notYet("The Upload Session is {$session->status}.", $cause),
-            default => throw UploadProblem::ended($session->status, $cause),
+            'uploading', 'finalizing' => throw VideoProblem::notYet("The Upload Session is {$session->status}.", $cause),
+            default => throw VideoProblem::ended($session->status, $cause),
         };
     }
 
-    /** @param  array{name: string, size: int, lastChanged: ?int}  $file */
+    /** @param  LocalFile  $file */
     private function seal(string $sessionId, array $file, string $owner): string
     {
         return $this->encrypter->encryptString(json_encode(['upload' => $sessionId, 'owner' => $owner, ...$file], JSON_THROW_ON_ERROR));
     }
 
-    /** @return array{upload: string, file: array{name: string, size: int, lastChanged: ?int}} */
+    /** @return array{upload: string, file: LocalFile} */
     private function unseal(string $reference, string $owner): array
     {
         try {
             $content = json_decode($this->encrypter->decryptString($reference), true);
         } catch (DecryptException $exception) {
-            throw UploadProblem::refused('The reference to the Upload Session was changed.', $exception);
+            throw VideoProblem::refused('The reference to the Upload Session was changed.', $exception);
         }
 
         if (! is_array($content) || ($content['owner'] ?? null) !== $owner) {
-            throw UploadProblem::refused('The reference to the Upload Session belongs to another person.');
+            throw VideoProblem::refused('The reference to the Upload Session belongs to another person.');
         }
 
         ['upload' => $sessionId, 'name' => $name, 'size' => $size, 'lastChanged' => $lastChanged] = $content;
 
         if (! is_string($sessionId) || ! is_string($name) || ! is_int($size) || ! (is_int($lastChanged) || $lastChanged === null)) {
-            throw UploadProblem::refused('The reference to the Upload Session has other content.');
+            throw VideoProblem::refused('The reference to the Upload Session has other content.');
         }
 
         return ['upload' => $sessionId, 'file' => ['name' => $name, 'size' => $size, 'lastChanged' => $lastChanged]];

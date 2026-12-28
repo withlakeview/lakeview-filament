@@ -64,7 +64,7 @@ it('attaches a chosen Video, and the saved lesson has it', function () {
     $page->call('save')->assertHasNoFormErrors();
 
     expect($answer['ok'])->toBeTrue()
-        ->and($answer['video'])->toMatchArray(['id' => 'vid-1', 'status' => 'ready', 'title' => 'Night sailing'])
+        ->and($answer['video'])->toMatchArray(['id' => 'vid-1', 'group' => 'ready', 'title' => 'Night sailing'])
         ->and($lesson->refresh()->video_id)->toBe('vid-1');
 });
 

@@ -4,13 +4,13 @@
     [$label, $color] = match (true) {
         $videoId === null => [null, null],
         $copy === null => ['Not checked yet', 'gray'],
-        default => match ($copy->status) {
+        default => match ($copy->group()) {
             'ready' => [null, null],
-            'pending', 'uploading', 'processing' => ['Processing', 'warning'],
-            'failed', 'cancelled' => ['Failed', 'danger'],
+            'preparing' => ['Processing', 'warning'],
+            'failed' => ['Failed', 'danger'],
             'rejected' => ['Over a limit', 'danger'],
             'archived' => ['Archived', 'gray'],
-            \Lakeview\Filament\Library\StatusCopy::MISSING => ['Not in Lakeview', 'danger'],
+            'missing' => ['Not in Lakeview', 'danger'],
             default => [\Illuminate\Support\Str::headline($copy->status), 'gray'],
         },
     };

@@ -57,7 +57,7 @@ class LakeviewVideoColumn extends Column
                 'id' => $copy->video_id,
                 'html' => view('lakeview-filament::video-cell', ['videoId' => $copy->video_id, 'copy' => $copy])->render(),
             ],
-            app(VideoLibrary::class)->checkUnfinished($this->getVideoIdsOnPage()),
+            app(VideoLibrary::class)->checkNotFinal($this->getVideoIdsOnPage()),
         );
     }
 

@@ -11,7 +11,7 @@ use Lakeview\Sdk\LakeviewException;
 final readonly class LakeviewAccount
 {
     /** For each ability that the package needs, an action that Lakeview lists only for a token with it. */
-    private const array ABILITIES = [
+    public const array ABILITIES = [
         'videos:read' => 'list_videos',
         'videos:write' => 'update_video_metadata',
         'uploads:read' => 'show_upload_session',

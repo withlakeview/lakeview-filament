@@ -71,6 +71,38 @@ function dropFile(AwaitableWebpage $page, string $name, int $size, string $field
     JS);
 }
 
+/** Stands in for the file window of the browser, which then gives this file. */
+function pickFile(AwaitableWebpage $page, string $name): void
+{
+    $page->script(<<<JS
+        document.getElementById('form.video_id').addEventListener('click', (event) => {
+            event.preventDefault()
+            const files = new DataTransfer()
+            files.items.add(new File(['aaaaaaaaaa'], '{$name}'))
+            event.target.files = files.files
+            event.target.dispatchEvent(new Event('change', { bubbles: true }))
+        })
+    JS);
+}
+
+/**
+ * Keeps back each answer to a request that names this method. The delay is in the browser,
+ * because the panel of a test answers one request at a time.
+ */
+function delayAnswers(AwaitableWebpage $page, string $method, int $milliseconds): void
+{
+    $page->script(<<<JS
+        (() => {
+            const send = window.fetch
+            window.fetch = async (url, options) => {
+                const response = await send(url, options)
+                if (String(options?.body).includes('{$method}')) await new Promise((resolve) => setTimeout(resolve, {$milliseconds}))
+                return response
+            }
+        })()
+    JS);
+}
+
 /** Uses the menu of the Replace button. */
 function replaceWith(AwaitableWebpage $page, string $choice): void
 {

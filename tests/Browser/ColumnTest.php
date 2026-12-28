@@ -92,17 +92,7 @@ it('does not bring the old table back with a late answer, or hold the table in L
     $this->standIn(['videos' => failedVideos(12)]);
     lessonsInProcess(1, 12);
     $page = visit('/admin/lessons')->assertSee('Failed');
-    // The delay is in the browser, because the panel of a test answers one request at a time.
-    $page->script(<<<'JS'
-        (() => {
-            const send = window.fetch
-            window.fetch = async (url, options) => {
-                const response = await send(url, options)
-                if (String(options?.body).includes('checkVideos')) await new Promise((resolve) => setTimeout(resolve, 2500))
-                return response
-            }
-        })()
-    JS);
+    delayAnswers($page, 'checkVideos', 2500);
 
     $page->click('.fi-pagination-items [rel="next"]')->assertSee('Lesson 12')->assertSee('Processing');
     // The check of this page is on its way now.

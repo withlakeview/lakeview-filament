@@ -57,7 +57,7 @@ it('asks Lakeview for the Attached Video and keeps the answer as the Status Copy
 
     expect(callField(editLesson(lessonWith('vid-1')), 'checkVideo'))->toBe(['ok' => true, 'video' => [
         'id' => 'vid-1',
-        'status' => 'ready',
+        'group' => 'ready',
         'title' => 'Tying a bowline',
         'length' => '3:58',
         'posterUrl' => 'https://player.invalid/embed/vid-1/poster',
@@ -81,22 +81,23 @@ it('writes the length as a person reads it', function (?int $seconds, ?string $l
     expect(callField(editLesson(lessonWith('vid-1')), 'checkVideo')['video']['length'])->toBe($length);
 })->with([[null, null], [7, '0:07'], [3723, '1:02:03']]);
 
-it('knows when a status is final', function (string $status, bool $isFinal) {
+it('knows when a status is final', function (string $status, string $group, bool $isFinal) {
     signIn();
     statusCopy(['status' => 'processing']);
     Saloon::fake([GetRequest::class => Lakeview::video('vid-1', ['status' => $status])]);
 
-    expect(callField(editLesson(lessonWith('vid-1')), 'checkVideo')['video'])->toMatchArray(['status' => $status, 'isFinal' => $isFinal, 'posterUrl' => null])
+    expect(callField(editLesson(lessonWith('vid-1')), 'checkVideo')['video'])->toMatchArray(['group' => $group, 'isFinal' => $isFinal, 'posterUrl' => null])
         ->and(StatusCopy::sole()->status)->toBe($status);
 })->with([
-    ['pending', false],
-    ['uploading', false],
-    ['processing', false],
-    ['ready', true],
-    ['failed', true],
-    ['cancelled', true],
-    ['rejected', true],
-    ['archived', true],
+    ['pending', 'preparing', false],
+    ['uploading', 'preparing', false],
+    ['processing', 'preparing', false],
+    ['ready', 'ready', true],
+    ['failed', 'failed', true],
+    ['cancelled', 'failed', true],
+    ['rejected', 'rejected', true],
+    ['archived', 'archived', true],
+    ['a new status of Lakeview', 'unknown', true],
 ]);
 
 it('marks a Video that is no longer in Lakeview', function () {
@@ -104,7 +105,7 @@ it('marks a Video that is no longer in Lakeview', function () {
     statusCopy();
     Saloon::fake([GetRequest::class => Lakeview::error(404, 'resource_not_found')]);
 
-    expect(callField(editLesson(lessonWith('vid-1')), 'checkVideo')['video'])->toMatchArray(['status' => 'missing', 'isFinal' => true]);
+    expect(callField(editLesson(lessonWith('vid-1')), 'checkVideo')['video'])->toMatchArray(['group' => 'missing', 'isFinal' => true]);
     expect(StatusCopy::sole())->status->toBe('missing')->poster_url->toBeNull();
 });
 
@@ -183,7 +184,7 @@ it('takes the Video off the record and does not delete it in Lakeview', function
     Saloon::fake([]);
     $page = editLesson($lesson);
 
-    expect(callField($page, 'removeVideo'))->toBe(['ok' => true]);
+    expect(callField($page, 'detachVideo'))->toBe(['ok' => true]);
     expect($lesson->refresh()->video_id)->toBe('vid-1');
     $page->call('save')->assertHasNoFormErrors();
 
@@ -197,7 +198,7 @@ it('tells the form of the developer that the Video was removed', function () {
 
     LakeviewVideo::configureUsing(
         fn (LakeviewVideo $field) => $field->afterStateUpdated(fn (callable $set, ?string $state) => $set('title', $state ?? 'No video')),
-        during: fn () => tap(editLesson(lessonWith('vid-1')), fn ($page) => callField($page, 'removeVideo'))->assertSchemaStateSet(['title' => 'No video']),
+        during: fn () => tap(editLesson(lessonWith('vid-1')), fn ($page) => callField($page, 'detachVideo'))->assertSchemaStateSet(['title' => 'No video']),
     );
 });
 
@@ -206,8 +207,8 @@ it('lets a person who can only view see the status, and change nothing', functio
     Saloon::fake([GetRequest::class => Lakeview::video('vid-1', ['status' => 'ready'])]);
     $page = Livewire::test(ViewLesson::class, ['record' => ($lesson = lessonWith('vid-1'))->getKey()]);
 
-    expect(callField($page, 'checkVideo')['video'])->toMatchArray(['id' => 'vid-1', 'status' => 'ready'])
-        ->and(callField($page, 'removeVideo'))->toMatchArray(['ok' => false, 'reason' => 'refused']);
+    expect(callField($page, 'checkVideo')['video'])->toMatchArray(['id' => 'vid-1', 'group' => 'ready'])
+        ->and(callField($page, 'detachVideo'))->toMatchArray(['ok' => false, 'reason' => 'refused']);
 
     $page->assertDontSeeHtml(['Replace', 'Remove', 'type="file"'])->assertSchemaStateSet(['video_id' => 'vid-1']);
     expect($lesson->refresh()->video_id)->toBe('vid-1');
@@ -246,12 +247,12 @@ it('refuses to remove the Video of a disabled or a hidden field', function () {
 
     LakeviewVideo::configureUsing(fn (LakeviewVideo $field) => $field->disabled(), during: function () use ($lesson) {
         $page = editLesson($lesson);
-        expect(callField($page, 'removeVideo'))->toMatchArray(['ok' => false, 'reason' => 'refused']);
+        expect(callField($page, 'detachVideo'))->toMatchArray(['ok' => false, 'reason' => 'refused']);
         $page->set('data.video_id', null)->call('save')->assertHasNoFormErrors();
     });
     LakeviewVideo::configureUsing(fn (LakeviewVideo $field) => $field->hidden(), during: function () use ($lesson) {
         $page = editLesson($lesson);
-        expect(callField($page, 'removeVideo'))->toBeNull()->and(callField($page, 'checkVideo'))->toBeNull();
+        expect(callField($page, 'detachVideo'))->toBeNull()->and(callField($page, 'checkVideo'))->toBeNull();
     });
 
     expect($lesson->refresh()->video_id)->toBe('vid-1');
@@ -265,7 +266,7 @@ it('works without the table of the Status Copy, and tells the developer how to a
     Saloon::fake([GetRequest::class => Lakeview::video('vid-1', ['status' => 'ready'])]);
     $page = editLesson($lesson = lessonWith('vid-1'));
 
-    expect(callField($page, 'checkVideo')['video'])->toMatchArray(['status' => 'ready']);
+    expect(callField($page, 'checkVideo')['video'])->toMatchArray(['group' => 'ready']);
     $page->fillForm(['title' => 'New title'])->call('save')->assertHasNoFormErrors();
 
     expect($lesson->refresh()->title)->toBe('New title');

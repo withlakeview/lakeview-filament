@@ -1,4 +1,4 @@
-import { readFromPage } from './livewire.js'
+import { callTableColumn, readFromPage } from './livewire.js'
 
 // The cells that wait for their check, for each table on the page.
 const waiting = new WeakMap()
@@ -28,10 +28,6 @@ export default function lakeviewVideoColumn({ videoId, column, recordKey }) {
 async function check(page, column, recordKey, cells) {
     const params = [column, recordKey, 'checkVideos']
     const isThisCheck = (action) => params.every((param, index) => action.params[index] === param)
-    const call = () =>
-        window.Livewire.fireAction
-            ? window.Livewire.fireAction(page, 'callTableColumnMethod', params, { async: true })
-            : page.$wire.callTableColumnMethod(...params)
 
     // The new content is correct for its Video, also after the table changed.
     const showContent = (checked) => {
@@ -43,7 +39,12 @@ async function check(page, column, recordKey, cells) {
     }
 
     try {
-        await readFromPage(page.$wire, isThisCheck, call, showContent)
+        await readFromPage(
+            page.$wire,
+            isThisCheck,
+            () => callTableColumn(page, params),
+            showContent,
+        )
     } catch {
         // The cells keep the last known status.
     }

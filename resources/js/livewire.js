@@ -74,3 +74,10 @@ export async function readFromPage($wire, isOurs, call, onAnswer = () => {}) {
         })
     }
 }
+
+/** Calls a method of a table column. In Livewire 4 the call runs next to the other calls of the page. */
+export function callTableColumn(page, params) {
+    return isLivewire3()
+        ? page.$wire.callTableColumnMethod(...params)
+        : window.Livewire.fireAction(page, 'callTableColumnMethod', params, { async: true })
+}

@@ -112,16 +112,7 @@ it('keeps the old Video until the new one is there', function () {
     signIn();
     $this->standIn(['videos' => READY, 'parts' => [2 => ['delay' => 3000, 'times' => 1]]]);
     $page = openLesson($lesson = lessonWithVideo())->assertSee('3:58, play');
-    // Stands in for the file window of the browser.
-    $page->script(<<<'JS'
-        document.getElementById('form.video_id').addEventListener('click', (event) => {
-            event.preventDefault()
-            const files = new DataTransfer()
-            files.items.add(new File(['aaaaaaaaaa'], 'new.mp4'))
-            event.target.files = files.files
-            event.target.dispatchEvent(new Event('change', { bubbles: true }))
-        })
-    JS);
+    pickFile($page, 'new.mp4');
 
     replaceWith($page, 'Upload a file');
     $page->assertSee('Uploading, ')->press('Cancel')->assertSee('Tying a bowline')->assertSee('3:58, play');
@@ -147,22 +138,10 @@ it('removes the Video from the lesson and leaves it in Lakeview', function () {
         ->and($this->standIn->videoIds())->toBe(['vid-1']);
 });
 
-/**
- * Starts a check whose answer reaches the page only after 2 seconds. The delay is in the
- * browser, because the panel of a test answers one request at a time.
- */
+/** Starts a check whose answer reaches the page only after 2 seconds. */
 function startSlowCheck(AwaitableWebpage $page): void
 {
-    $page->script(<<<'JS'
-        (() => {
-            const send = window.fetch
-            window.fetch = async (url, options) => {
-                const response = await send(url, options)
-                if (String(options?.body).includes('checkVideo')) await new Promise((resolve) => setTimeout(resolve, 2000))
-                return response
-            }
-        })()
-    JS);
+    delayAnswers($page, 'checkVideo', 2000);
     hideTab($page, false);
     $page->wait(0.3);
 }
@@ -198,17 +177,17 @@ it('does not lose a redraw of the page that starts together with a call that dra
 
     // Livewire sends two calls that start together as one.
     $page->script("(() => {
-        const field = Alpine.\$data(document.getElementById('form.video_id'))
+        const page = Livewire.find(document.getElementById('form.video_id').closest('[wire\\\\:id]').getAttribute('wire:id'))
         // A redraw brings the right heading back.
         document.querySelector('.fi-header-heading').textContent = 'Old heading'
         {$start}
-        queueMicrotask(() => field.\$wire.\$refresh())
+        queueMicrotask(() => page.\$refresh())
     })()");
 
     $page->assertSee('Edit Lesson')->assertDontSee('Old heading');
 })->with([
-    'a check' => ['field.check()'],
-    'the list of the chooser' => ['field.openChooser()'],
+    'a check, when the tab is visible again' => ["document.dispatchEvent(new Event('visibilitychange'))"],
+    'the list of the chooser' => ["Array.from(document.querySelectorAll('.fi-dropdown-list-item')).find((item) => item.textContent.includes('Choose from Lakeview')).click()"],
 ]);
 
 it('shows the last known status when Lakeview does not answer', function () {

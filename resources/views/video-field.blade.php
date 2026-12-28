@@ -184,7 +184,7 @@
                         outlined
                         wire:target="none"
                         x-show="canReplace"
-                        x-on:click="remove()"
+                        x-on:click="detach()"
                     >
                         Remove
                     </x-filament::button>
@@ -217,7 +217,7 @@
                             aria-label="Search titles"
                             maxlength="255"
                             x-model="chooser.search"
-                            x-on:input.debounce.300ms="loadVideos(1)"
+                            x-on:input.debounce.300ms="chooser.load(1)"
                         />
                     </x-filament::input.wrapper>
 
@@ -227,7 +227,7 @@
                         x-bind:aria-busy="chooser.isLoading"
                     >
                         <template x-for="choice in chooser.videos" x-bind:key="choice.id">
-                            <button type="button" x-bind:disabled="chooser.isChoosing" x-on:click="choose(choice)">
+                            <button type="button" x-bind:disabled="chooser.isChoosing" x-on:click="chooser.choose(choice)">
                                 <span class="lakeview-video-card-poster">
                                     <template x-if="choice.posterUrl">
                                         <img x-bind:src="choice.posterUrl" alt="" loading="lazy" />
@@ -246,7 +246,7 @@
                         <x-filament::loading-indicator />
                     </div>
 
-                    <div class="lakeview-video-notice" role="status" x-show="chooserText" x-text="chooserText"></div>
+                    <div class="lakeview-video-notice" role="status" x-show="chooser.emptyText" x-text="chooser.emptyText"></div>
 
                     <div class="lakeview-video-notice is-problem" role="alert" x-show="chooser.problem">
                         <div x-text="chooser.problem?.text"></div>
@@ -256,7 +256,7 @@
                             color="gray"
                             wire:target="none"
                             x-show="chooser.problem?.canTryAgain"
-                            x-on:click="loadVideos(chooser.page)"
+                            x-on:click="chooser.load(chooser.page)"
                         >
                             Try again
                         </x-filament::button>
@@ -267,7 +267,7 @@
                         color="gray"
                         wire:target="none"
                         x-show="chooser.hasMore && ! chooser.isLoading"
-                        x-on:click="loadVideos(chooser.page + 1)"
+                        x-on:click="chooser.load(chooser.page + 1)"
                     >
                         Show more
                     </x-filament::button>

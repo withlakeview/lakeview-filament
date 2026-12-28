@@ -13,11 +13,10 @@ use Filament\Support\Components\Attributes\Exposed;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Lakeview\Filament\Library\BrokenSetup;
 use Lakeview\Filament\Library\StatusCopy;
-use Lakeview\Filament\Library\UploadProblem;
 use Lakeview\Filament\Library\VideoLibrary;
+use Lakeview\Filament\Library\VideoProblem;
 use Lakeview\Sdk\LakeviewException;
 use Livewire\Attributes\Renderless;
 use Livewire\Livewire;
@@ -76,7 +75,7 @@ class LakeviewVideo extends Field
      * The browser gets one of these answers, or null when Filament does not find the field:
      *
      * - `['ok' => true, ...]`
-     * - `['ok' => false, 'reason' => ...]`, with one of the reasons of `UploadProblem`. Two of
+     * - `['ok' => false, 'reason' => ...]`, with one of the reasons of `VideoProblem`. Two of
      *   them have a `message` for the editor: `not_accepted` and `unavailable`. In debug mode,
      *   `unavailable` also has its `cause`.
      *
@@ -88,10 +87,10 @@ class LakeviewVideo extends Field
     {
         return $this->answer(static function (VideoLibrary $library, string $owner) use ($name, $size, $lastChanged): array {
             if (! is_string($name) || $name === '' || ! is_int($size)) {
-                throw UploadProblem::refused('The browser sent no file name or no size.');
+                throw VideoProblem::refused('The browser sent no file name or no size.');
             }
 
-            return $library->startUpload($name, $size, is_int($lastChanged) ? $lastChanged : null, $owner);
+            return $library->startUpload(['name' => $name, 'size' => $size, 'lastChanged' => is_int($lastChanged) ? $lastChanged : null], $owner);
         });
     }
 
@@ -100,7 +99,7 @@ class LakeviewVideo extends Field
     #[Renderless]
     public function resumeUpload(mixed $reference = null): array
     {
-        return $this->answer(static fn (VideoLibrary $library, string $owner): array => $library->resumeUpload(is_string($reference) ? $reference : '', $owner));
+        return $this->answerFor($reference, static fn (VideoLibrary $library, string $reference, string $owner): array => $library->resumeUpload($reference, $owner));
     }
 
     /**
@@ -112,8 +111,8 @@ class LakeviewVideo extends Field
     #[Renderless]
     public function findUnfinishedUpload(mixed $reference = null): array
     {
-        return $this->answer(static fn (VideoLibrary $library, string $owner): array => [
-            'file' => $library->findUnfinishedUpload(is_string($reference) ? $reference : '', $owner),
+        return $this->answerFor($reference, static fn (VideoLibrary $library, string $reference, string $owner): array => [
+            'file' => $library->findUnfinishedUpload($reference, $owner),
         ]);
     }
 
@@ -122,8 +121,8 @@ class LakeviewVideo extends Field
     #[Renderless]
     public function cancelUpload(mixed $reference = null): array
     {
-        return $this->answer(static function (VideoLibrary $library, string $owner) use ($reference): array {
-            $library->cancelUpload(is_string($reference) ? $reference : '', $owner);
+        return $this->answerFor($reference, static function (VideoLibrary $library, string $reference, string $owner): array {
+            $library->cancelUpload($reference, $owner);
 
             return [];
         });
@@ -139,7 +138,7 @@ class LakeviewVideo extends Field
     #[Renderless]
     public function explainRefusedSite(): array
     {
-        return $this->answer(static fn (): array => throw UploadProblem::siteRefused(
+        return $this->answer(static fn (): array => throw VideoProblem::siteRefused(
             request()->header('Origin') ?? request()->getSchemeAndHttpHost(),
         ));
     }
@@ -148,8 +147,8 @@ class LakeviewVideo extends Field
     #[Exposed]
     public function finishUpload(mixed $reference = null): array
     {
-        return $this->answer(function (VideoLibrary $library, string $owner) use ($reference): array {
-            $videoId = $library->finishUpload(is_string($reference) ? $reference : '', $owner);
+        return $this->answerFor($reference, function (VideoLibrary $library, string $reference, string $owner): array {
+            $videoId = $library->finishUpload($reference, $owner);
             $this->attach($videoId);
             $this->markAsNew($videoId);
 
@@ -167,8 +166,7 @@ class LakeviewVideo extends Field
     public function listVideos(mixed $search = null, mixed $page = null): array
     {
         return $this->answerChooser(static function (VideoLibrary $library) use ($search, $page): array {
-            $search = is_string($search) ? Str::substr(trim($search), 0, 255) : '';
-            $list = $library->listReady($search, is_int($page) ? max($page, 1) : 1);
+            $list = $library->listReady(is_string($search) ? trim($search) : '', is_int($page) ? max($page, 1) : 1);
 
             return ['videos' => array_map(self::describe(...), $list['videos']), 'hasMore' => $list['hasMore']];
         });
@@ -179,13 +177,7 @@ class LakeviewVideo extends Field
     public function chooseVideo(mixed $videoId = null): array
     {
         return $this->answerChooser(function (VideoLibrary $library) use ($videoId): array {
-            // The list in the window can be old, or changed in the browser.
-            $copy = $library->check(is_string($videoId) ? $videoId : '');
-
-            if ($copy->status !== 'ready') {
-                throw UploadProblem::notAccepted("This video isn't ready any more. Choose another one.");
-            }
-
+            $copy = $library->choose(is_string($videoId) ? $videoId : '');
             $this->attach($copy->video_id);
 
             return ['video' => self::describe($copy)];
@@ -200,7 +192,7 @@ class LakeviewVideo extends Field
     {
         return $this->answer(function (VideoLibrary $library, string $owner) use ($work): array {
             if (! $this->hasChooser()) {
-                throw UploadProblem::refused('This field has no chooser.');
+                throw VideoProblem::refused('This field has no chooser.');
             }
 
             return $work($library, $owner);
@@ -238,7 +230,7 @@ class LakeviewVideo extends Field
         }
 
         $title = $this->titleField === null ? null : $this->makeGetUtility()($this->titleField);
-        $title = is_scalar($title) ? Str::substr(trim((string) $title), 0, 255) : '';
+        $title = is_scalar($title) ? trim((string) $title) : '';
 
         // A save that is rolled back must not count as the first one.
         DB::afterCommit(function () use ($videoId, $title): void {
@@ -252,7 +244,7 @@ class LakeviewVideo extends Field
                 app(VideoLibrary::class)->rename($videoId, $title);
                 $this->getLivewire()->dispatch('lakeview-video-renamed', id: $videoId, title: $title);
             } catch (LakeviewException $exception) {
-                report(self::canWorkLater($exception) ? $exception : BrokenSetup::from($exception));
+                report(BrokenSetup::tryFrom($exception) ?? $exception);
             }
         });
     }
@@ -264,7 +256,7 @@ class LakeviewVideo extends Field
      * @return array<string, mixed>
      */
     #[Exposed]
-    public function removeVideo(): array
+    public function detachVideo(): array
     {
         return $this->answer(function (): array {
             $this->attach(null);
@@ -285,16 +277,22 @@ class LakeviewVideo extends Field
         $videoId = $this->getVisibleVideoId();
 
         if (Filament::auth()->guest() || $videoId === null) {
-            return ['ok' => false, 'reason' => UploadProblem::REFUSED];
+            return ['ok' => false, 'reason' => VideoProblem::REFUSED];
         }
 
         try {
             return ['ok' => true, 'video' => self::describe(app(VideoLibrary::class)->check($videoId))];
         } catch (LakeviewException $exception) {
-            // Not in the log: the page asks again every few seconds.
-            return self::canWorkLater($exception)
-                ? ['ok' => false, 'reason' => UploadProblem::NOT_YET]
-                : self::brokenSetup($exception);
+            $problem = BrokenSetup::tryFrom($exception);
+
+            if ($problem === null) {
+                // Not in the log: the page asks again every few seconds.
+                return ['ok' => false, 'reason' => VideoProblem::NOT_YET];
+            }
+
+            report($problem);
+
+            return self::unavailable($problem);
         }
     }
 
@@ -324,12 +322,12 @@ class LakeviewVideo extends Field
             : null;
     }
 
-    /** @return array{id: string, status: string, title: ?string, length: ?string, posterUrl: ?string, isFinal: bool} */
+    /** @return array{id: string, group: string, title: ?string, length: ?string, posterUrl: ?string, isFinal: bool} */
     private static function describe(StatusCopy $copy): array
     {
         return [
             'id' => $copy->video_id,
-            'status' => $copy->status,
+            'group' => $copy->group(),
             'title' => $copy->title,
             'length' => $copy->length(),
             'posterUrl' => $copy->poster_url,
@@ -350,29 +348,40 @@ class LakeviewVideo extends Field
             $owner = self::getOwner();
 
             if ($owner === null || ! $this->canChange()) {
-                throw UploadProblem::refused('This person cannot change this field.');
+                throw VideoProblem::refused('This person cannot change this field.');
             }
 
             return ['ok' => true, ...$work(app(VideoLibrary::class), $owner)];
-        } catch (UploadProblem $problem) {
-            if ($problem->reason === UploadProblem::NOT_ACCEPTED) {
+        } catch (VideoProblem $problem) {
+            if ($problem->reason === VideoProblem::NOT_ACCEPTED) {
                 return ['ok' => false, 'reason' => $problem->reason, 'message' => $problem->getMessage()];
             }
 
             report($problem);
 
-            return $problem->reason === UploadProblem::UNAVAILABLE
+            return $problem->reason === VideoProblem::UNAVAILABLE
                 ? self::unavailable($problem)
                 : ['ok' => false, 'reason' => $problem->reason];
         } catch (LakeviewException $exception) {
-            if (! self::canWorkLater($exception)) {
-                return self::brokenSetup($exception);
-            }
+            $problem = BrokenSetup::tryFrom($exception);
+            report($problem ?? $exception);
 
-            report($exception);
-
-            return ['ok' => false, 'reason' => UploadProblem::NOT_YET];
+            return $problem === null
+                ? ['ok' => false, 'reason' => VideoProblem::NOT_YET]
+                : self::unavailable($problem);
         }
+    }
+
+    /**
+     * For the calls about an upload that was started. A `$reference` that is not a text is refused
+     * like a changed one.
+     *
+     * @param  Closure(VideoLibrary, string, string): array<string, mixed>  $work
+     * @return array<string, mixed>
+     */
+    private function answerFor(mixed $reference, Closure $work): array
+    {
+        return $this->answer(static fn (VideoLibrary $library, string $owner): array => $work($library, is_string($reference) ? $reference : '', $owner));
     }
 
     private static function getOwner(): ?string
@@ -383,20 +392,11 @@ class LakeviewVideo extends Field
     }
 
     /** @return array<string, mixed> */
-    private static function brokenSetup(LakeviewException $exception): array
-    {
-        $problem = BrokenSetup::from($exception);
-        report($problem);
-
-        return self::unavailable($problem);
-    }
-
-    /** @return array<string, mixed> */
     private static function unavailable(Throwable $cause): array
     {
         return [
             'ok' => false,
-            'reason' => UploadProblem::UNAVAILABLE,
+            'reason' => VideoProblem::UNAVAILABLE,
             'message' => self::UNAVAILABLE,
             ...(config('app.debug') ? ['cause' => $cause->getMessage()] : []),
         ];
@@ -493,9 +493,10 @@ class LakeviewVideo extends Field
 
             return null;
         } catch (LakeviewException $exception) {
-            report(self::canWorkLater($exception) ? $exception : BrokenSetup::from($exception));
+            $problem = BrokenSetup::tryFrom($exception);
+            report($problem ?? $exception);
 
-            return self::canWorkLater($exception)
+            return $problem === null
                 ? "Lakeview didn't answer, so this video can't be saved yet. Try again in a moment."
                 : self::UNAVAILABLE;
         }
@@ -531,11 +532,6 @@ class LakeviewVideo extends Field
         }
 
         return $this;
-    }
-
-    private static function canWorkLater(LakeviewException $exception): bool
-    {
-        return $exception->retryable || $exception->kind === 'transport';
     }
 
     public function canChange(): bool

@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Exceptions;
 use Lakeview\Filament\Forms\LakeviewVideo;
-use Lakeview\Filament\Library\UploadProblem;
+use Lakeview\Filament\Library\VideoProblem;
 use Lakeview\Filament\Tests\Support\Lakeview;
 use Lakeview\Filament\Tests\TestCase;
 use Lakeview\Sdk\Requests\Uploads\CancelRequest;
@@ -347,7 +347,7 @@ it('tells the developer, and not the editor, that storage refuses the site', fun
     config(['app.debug' => true]);
     expect(callField($page, 'explainRefusedSite'))->toMatchArray(['cause' => $cause]);
 
-    Exceptions::assertReported(fn (UploadProblem $problem) => $problem->getMessage() === $cause);
+    Exceptions::assertReported(fn (VideoProblem $problem) => $problem->getMessage() === $cause);
 });
 
 it('does not save while an upload runs', function () {

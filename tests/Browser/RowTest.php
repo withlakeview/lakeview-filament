@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Exceptions;
-use Lakeview\Filament\Library\UploadProblem;
+use Lakeview\Filament\Library\VideoProblem;
 use Pest\Browser\Api\AwaitableWebpage;
 use Workbench\App\Models\Lesson;
 
@@ -28,16 +28,7 @@ it('shows the progress and locks Save until the file is sent', function () {
 it('uploads the file that I choose with the Upload button', function () {
     signIn();
     $page = openLesson(Lesson::factory()->create())->assertSee('No video yet');
-    // Stands in for the file window of the browser.
-    $page->script(<<<'JS'
-        document.getElementById('form.video_id').addEventListener('click', (event) => {
-            event.preventDefault()
-            const files = new DataTransfer()
-            files.items.add(new File(['aaaaaaaaaa'], 'lesson.mp4'))
-            event.target.files = files.files
-            event.target.dispatchEvent(new Event('change', { bubbles: true }))
-        })
-    JS);
+    pickFile($page, 'lesson.mp4');
 
     $page->press('Upload')->assertSee(PREPARING);
 
@@ -90,16 +81,7 @@ it('cancels the upload, also in Lakeview', function () {
 it('cancels an upload whose start is not answered yet', function () {
     signIn();
     $page = openLesson(Lesson::factory()->create());
-    $page->script(<<<'JS'
-        (() => {
-            const send = window.fetch
-            window.fetch = async (url, options) => {
-                const response = await send(url, options)
-                if (String(options?.body).includes('startUpload')) await new Promise((resolve) => setTimeout(resolve, 3000))
-                return response
-            }
-        })()
-    JS);
+    delayAnswers($page, 'startUpload', 3000);
     dropFile($page, 'lesson.mp4', 10);
 
     $page->assertSee('Uploading, 0%')->press('Cancel')->assertSee('No video yet');
@@ -198,7 +180,7 @@ it('tells the editor that uploads are not available, and the developer why, when
     dropFile($page, 'lesson.mp4', 10);
 
     $page->assertSee(UNAVAILABLE)->press('Save changes')->assertSee('Saved');
-    Exceptions::assertReported(fn (UploadProblem $problem) => str_contains($problem->getMessage(), "Storage does not allow uploads from {$origin}."));
+    Exceptions::assertReported(fn (VideoProblem $problem) => str_contains($problem->getMessage(), "Storage does not allow uploads from {$origin}."));
     Exceptions::assertReportedCount(1);
     expect($this->standIn->parts())->toBe([]);
 });

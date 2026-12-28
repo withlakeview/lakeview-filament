@@ -7,8 +7,8 @@ namespace Lakeview\Filament\Library;
 use RuntimeException;
 use Throwable;
 
-/** Why an upload cannot go on, apart from an error that Lakeview answered. */
-final class UploadProblem extends RuntimeException
+/** Why a call about a Video does not give what was asked, apart from an error that Lakeview answered. */
+final class VideoProblem extends RuntimeException
 {
     /** This person cannot make this call: a changed reference, or one of another person. */
     public const string REFUSED = 'refused';

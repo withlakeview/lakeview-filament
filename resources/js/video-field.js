@@ -1,9 +1,8 @@
+import { createChooser } from './chooser.js'
 import { forgetUpload, keepUpload, keptUpload } from './kept-uploads.js'
 import { callPage, readFromPage } from './livewire.js'
+import { StatusChecks } from './status-checks.js'
 import { Upload } from './upload.js'
-
-const CHECK_EVERY = 5000
-const LONGEST_WAIT = 60000
 
 /** The Alpine component of the field: it connects the page and Livewire to the upload. */
 export default function lakeviewVideo({
@@ -22,17 +21,13 @@ export default function lakeviewVideo({
     // The upload in this page continues an Unfinished Upload.
     let isResumed = false
     let form = null
-    let timer = null
-    let latestCheck = null
-    let latestList = null
-    // How many checks in a row got no answer from the panel itself.
-    let failures = 0
+    let checks = null
 
     return {
         // The ID of the Attached Video. The server sets it when the upload ends.
         state,
-        // What is known of the Attached Video: `id`, and after an answer also `status`,
-        // `title`, `length`, `posterUrl` and `isFinal`.
+        // What is known of the Attached Video: `id`, and after an answer also `group`,
+        // `title`, `length`, `posterUrl` and `isFinal`. See `describe` in `LakeviewVideo.php`.
         video: { id: null },
         // The step of an upload: null, `uploading`, `stopped`, `refused` or `unavailable`, and for
         // an Unfinished Upload `unfinished`, or `mismatched` after a different file. During it,
@@ -40,7 +35,6 @@ export default function lakeviewVideo({
         step: null,
         // Lakeview gave no answer to the last check.
         isSilent: false,
-        needsCheck: false,
         file: { name: '', size: 0 },
         sent: 0,
         isFinishing: false,
@@ -48,15 +42,26 @@ export default function lakeviewVideo({
         problem: {},
         isPlaying: false,
         isDraggedOver: false,
-        // The window with the Videos of Lakeview.
-        chooser: emptyChooser(),
+        // The window with the Videos of Lakeview: see `init`.
+        chooser: {},
 
         init() {
             form = this.$el.closest('form')
             this.video = video ?? { id: this.state }
-            this.onVisible = () => this.needsCheck && this.check()
-            document.addEventListener('visibilitychange', this.onVisible)
-            // `run` and `choose` follow their own Video.
+            this.chooser = createChooser({
+                list: (options) => this.ask('listVideos', options),
+                attach: (videoId) => this.change('chooseVideo', { videoId }),
+                onChosen: (chosen) => {
+                    this.dropUpload()
+                    this.follow(chosen.id, chosen)
+                    this.$dispatch('close-modal', { id: chooserId })
+                },
+            })
+            checks = new StatusChecks(
+                () => this.ask('checkVideo'),
+                (answer) => this.takeStatus(answer),
+            )
+            // `run` and the chooser follow their own Video.
             this.$watch('state', (id) => {
                 if (this.step !== 'uploading' && !this.chooser.isChoosing) this.follow(id)
             })
@@ -68,8 +73,7 @@ export default function lakeviewVideo({
 
         destroy() {
             upload?.stop()
-            this.stopChecks()
-            document.removeEventListener('visibilitychange', this.onVisible)
+            checks.destroy()
             this.unlockSave()
         },
 
@@ -79,7 +83,7 @@ export default function lakeviewVideo({
             if (!this.state) return 'empty'
             // The setup can also be found broken by a check.
             if (this.problem.title) return 'unavailable'
-            return ROWS[this.video.status] ?? 'unknown'
+            return this.video.group ?? 'unknown'
         },
 
         get texts() {
@@ -174,7 +178,7 @@ export default function lakeviewVideo({
         /** Makes this Video the one of the row, with what is known of it. */
         follow(id, known = {}) {
             if (id === this.video.id) return
-            this.stopChecks()
+            checks.stop()
             this.isPlaying = false
             this.problem = {}
             this.video = { id, ...known }
@@ -182,42 +186,19 @@ export default function lakeviewVideo({
         },
 
         startChecks() {
-            this.needsCheck = true
             this.isSilent = false
-            failures = 0
-            this.check()
+            checks.start()
         },
 
-        stopChecks() {
-            this.needsCheck = false
-            latestCheck = null
-            clearTimeout(timer)
-        },
-
-        /** Asks for the status, and again after a time until it is final. */
-        async check() {
-            clearTimeout(timer)
-            const isCurrent = () => latestCheck === check && !document.hidden
-            const check = (latestCheck = {})
-
-            const answer = await inTurn(() => isCurrent() && this.ask('checkVideo'))
-            // A visible tab starts a new check.
-            if (!isCurrent()) return
-
-            if (answer?.reason === 'unavailable') {
-                this.problem = problemOf(answer, this.file)
-                return this.stopChecks()
-            }
-            if (answer?.ok && answer.video.id === this.video.id) {
-                this.video = answer.video
-                if (answer.video.isFinal) return this.stopChecks()
-            }
-            if (answer?.reason === 'refused') return this.stopChecks()
+        /** Returns true when no other check is necessary. */
+        takeStatus(answer) {
+            if (answer?.reason === 'unavailable') this.problem = problemOf(answer, this.file)
+            if (['unavailable', 'refused'].includes(answer?.reason)) return true
 
             this.isSilent = !answer?.ok
-            failures = answer ? 0 : failures + 1
-            const wait = CHECK_EVERY * 2 ** Math.max(failures - 1, 0)
-            timer = setTimeout(() => this.check(), Math.min(wait, LONGEST_WAIT))
+            if (!answer?.ok || answer.video.id !== this.video.id) return false
+            this.video = answer.video
+            return answer.video.isFinal
         },
 
         /** For the methods in `READS`. Null without an answer. */
@@ -240,56 +221,8 @@ export default function lakeviewVideo({
         },
 
         openChooser() {
-            this.chooser = emptyChooser()
             this.$dispatch('open-modal', { id: chooserId })
-            this.loadVideos(1)
-        },
-
-        /** Page 1 replaces the list, and a later page goes under it. */
-        async loadVideos(page) {
-            const list = (latestList = {})
-            const { search } = this.chooser
-            Object.assign(this.chooser, { page, isLoading: true, problem: null })
-
-            const answer = await this.ask('listVideos', { search, page })
-            // The person searched for another text.
-            if (list !== latestList) return
-
-            const shown = page === 1 ? [] : this.chooser.videos
-            const isNew = ({ id }) => !shown.some((video) => video.id === id)
-            Object.assign(this.chooser, {
-                isLoading: false,
-                videos: [...shown, ...(answer?.videos ?? []).filter(isNew)],
-                hasMore: answer?.hasMore ?? false,
-                problem: answer?.ok ? null : { ...chooserProblemOf(answer), canTryAgain: true },
-            })
-        },
-
-        get chooserText() {
-            const { videos, isLoading, problem, search } = this.chooser
-            if (videos.length || isLoading || problem) return ''
-            return search.trim()
-                ? 'No video has this in its title.'
-                : 'No video in Lakeview is ready yet.'
-        },
-
-        async choose({ id }) {
-            Object.assign(this.chooser, { isChoosing: true, problem: null })
-            let answer = null
-            try {
-                answer = await this.change('chooseVideo', { videoId: id })
-            } catch (error) {
-                console.error(error)
-            }
-            this.chooser.isChoosing = false
-
-            if (!answer?.ok) {
-                this.chooser.problem = chooserProblemOf(answer)
-                return
-            }
-            this.dropUpload()
-            this.follow(id, answer.video)
-            this.$dispatch('close-modal', { id: chooserId })
+            this.chooser.reset()
         },
 
         /** The save gave the Video a new title. */
@@ -297,9 +230,9 @@ export default function lakeviewVideo({
             if (id === this.video.id) this.video.title = title
         },
 
-        async remove() {
-            const answer = await this.change('removeVideo')
-            if (!answer?.ok) console.error('The panel refused to remove the video.', answer)
+        async detach() {
+            const answer = await this.change('detachVideo')
+            if (!answer?.ok) console.error('The panel refused to detach the video.', answer)
         },
 
         /** Shows the upload that an earlier visit to this form did not complete. */
@@ -322,7 +255,7 @@ export default function lakeviewVideo({
             } else {
                 return
             }
-            this.stopChecks()
+            checks.stop()
             this.isPlaying = false
         },
 
@@ -356,7 +289,7 @@ export default function lakeviewVideo({
         async run() {
             const current = upload
             this.step = 'uploading'
-            this.stopChecks()
+            checks.stop()
             this.problem = {}
             this.isFinishing = false
             this.isPlaying = false
@@ -368,7 +301,7 @@ export default function lakeviewVideo({
                 upload = null
                 forgetUpload(uploadKey)
                 this.step = null
-                this.follow(videoId, { status: 'processing', title: nameWithoutEnding(this.file) })
+                this.follow(videoId, { group: 'preparing', title: nameWithoutEnding(this.file) })
             } catch (error) {
                 if (current !== upload) return
                 console.error(error)
@@ -450,31 +383,8 @@ export default function lakeviewVideo({
     }
 }
 
-const ROWS = {
-    pending: 'preparing',
-    uploading: 'preparing',
-    processing: 'preparing',
-    ready: 'ready',
-    failed: 'failed',
-    cancelled: 'failed',
-    rejected: 'rejected',
-    archived: 'archived',
-    missing: 'missing',
-}
-
 /** The methods of the field that change nothing in the form. */
 const READS = ['checkVideo', 'listVideos', 'findUnfinishedUpload']
-
-const emptyChooser = () => ({
-    search: '',
-    videos: [],
-    page: 1,
-    hasMore: false,
-    isLoading: false,
-    isChoosing: false,
-    // `text` for the editor, `cause` for the developer.
-    problem: null,
-})
 
 const PROBLEMS = [
     'stopped',
@@ -491,15 +401,6 @@ const TOO_OLD = { title: 'This upload is too old to resume.', advice: 'Upload th
 
 /** The browser then shows its own question before it closes the tab. */
 const askToStay = (event) => event.preventDefault()
-
-let lastTurn = Promise.resolve()
-
-/** The checks of all fields on the page run one after the other, so that many fields do not send many calls at once. */
-function inTurn(work) {
-    const turn = lastTurn.then(work)
-    lastTurn = turn.catch(() => {})
-    return turn
-}
 
 function stepAfter(error, upload) {
     if (error.reason === 'not_accepted') return 'refused'
@@ -525,13 +426,6 @@ function problemOf(error, file) {
 /** `file` is what the server knows of the Unfinished Upload. */
 function isSameFile({ name, size, lastModified }, file) {
     return name === file.name && size === file.size && lastModified === file.lastChanged
-}
-
-function chooserProblemOf(answer) {
-    return {
-        text: answer?.message ?? "Lakeview didn't answer. Try again in a moment.",
-        cause: answer?.cause,
-    }
 }
 
 /** Lakeview gives a new Video this title. */

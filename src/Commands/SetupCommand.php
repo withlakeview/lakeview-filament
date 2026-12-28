@@ -125,11 +125,10 @@ class SetupCommand extends Command
     /** @return string The path of the migration in the application. It can be there from an earlier run. */
     private function addMigration(): string
     {
-        $tag = 'lakeview-filament-migrations';
-        $path = (string) Arr::first(ServiceProvider::pathsToPublish(LakeviewFilamentServiceProvider::class, $tag));
+        $path = (string) Arr::first(ServiceProvider::pathsToPublish(LakeviewFilamentServiceProvider::class, LakeviewFilamentServiceProvider::MIGRATIONS));
 
         if (! File::exists($path)) {
-            $this->callSilently('vendor:publish', ['--tag' => $tag]);
+            $this->callSilently('vendor:publish', ['--tag' => LakeviewFilamentServiceProvider::MIGRATIONS]);
         }
 
         $this->components->info('The migration is in your application: database/migrations/'.basename($path));

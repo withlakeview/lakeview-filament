@@ -34,10 +34,25 @@ class StatusCopy extends Model
 
     protected $guarded = [];
 
+    /**
+     * What a person can do with the Video. Several statuses of Lakeview mean the same for them.
+     *
+     * @return 'preparing'|'ready'|'failed'|'rejected'|'archived'|'missing'|'unknown'
+     */
+    public function group(): string
+    {
+        return match ($this->status) {
+            'pending', 'uploading', 'processing' => 'preparing',
+            'failed', 'cancelled' => 'failed',
+            'ready', 'rejected', 'archived', self::MISSING => $this->status,
+            default => 'unknown',
+        };
+    }
+
     /** A status that is not final changes without a person who does something. */
     public function isFinal(): bool
     {
-        return ! in_array($this->status, ['pending', 'uploading', 'processing'], true);
+        return $this->group() !== 'preparing';
     }
 
     /** For example `3:58` or `1:02:03`. */
