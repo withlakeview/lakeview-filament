@@ -14,6 +14,7 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Lakeview\Filament\Forms\LakeviewVideo;
+use Lakeview\Filament\Tables\LakeviewVideoColumn;
 use Workbench\App\Models\Lesson;
 
 class LessonResource extends Resource
@@ -37,7 +38,7 @@ class LessonResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->columns([TextColumn::make('title')])
+            ->columns([LakeviewVideoColumn::make('video_id')->label('Video'), TextColumn::make('title')])
             ->recordActions([ViewAction::make(), EditAction::make()]);
     }
 

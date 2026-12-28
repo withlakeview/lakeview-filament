@@ -25,6 +25,7 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
     {
         FilamentAsset::register([
             AlpineComponent::make('video-field', __DIR__.'/../dist/video-field.js'),
+            AlpineComponent::make('video-column', __DIR__.'/../dist/video-column.js'),
             Css::make('lakeview', __DIR__.'/../dist/lakeview.css'),
         ], package: 'lakeview/filament');
     }
