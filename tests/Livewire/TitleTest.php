@@ -133,14 +133,16 @@ it('never renames a chosen Video, also after an upload in the same form', functi
     expect(renames())->toBe([])->and($lesson->refresh()->video_id)->toBe('vid-1');
 });
 
-it('does not believe a mark that the browser changed', function (string $mark) {
+it('does not rename a Video whose ID the browser wrote into the form', function () {
     signIn();
-    fakeUploads();
+    fakeUploads('vid-1');
+    $page = editLesson();
+    upload($page);
 
-    editLesson()->set('data.video_id', 'vid-2')->set('data.video_id_new_upload', $mark)->call('save')->assertHasNoFormErrors();
+    $page->set('data.video_id', 'vid-2')->call('save')->assertHasNoFormErrors();
 
     expect(renames())->toBe([]);
-})->with(['vid-2', fn (): string => encrypt('vid-2')]);
+});
 
 it('saves the lesson and writes to the log when the title cannot change', function () {
     Exceptions::fake();

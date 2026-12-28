@@ -10,6 +10,7 @@ use Lakeview\Filament\LakeviewFilamentServiceProvider;
 use Lakeview\Filament\Library\BrokenSetup;
 use Lakeview\Filament\Library\StatusCopy;
 use Lakeview\Filament\Tests\Support\Lakeview;
+use Lakeview\Filament\Tests\Support\SettingsPage;
 use Lakeview\Sdk\Lakeview as Sdk;
 use Lakeview\Sdk\Requests\Uploads\CreateSessionRequest;
 use Lakeview\Sdk\Requests\Uploads\FinalizeRequest;
@@ -221,6 +222,20 @@ it('does not show another Video of the library to a person who can only view', f
     expect(callField($page, 'checkVideo'))->toMatchArray(['ok' => false, 'reason' => 'refused']);
     $page->assertDontSeeHtml('Secret title');
     Saloon::assertNothingSent();
+});
+
+it('lets a person who can only view see each Video of a form without a record, and no other one', function () {
+    signIn(User::factory()->viewer()->create());
+    SettingsPage::$saved = ['video_id' => 'vid-1', 'playlist' => ['vid-1']];
+    Saloon::fake([GetRequest::class => Lakeview::video('vid-1', ['status' => 'ready'])]);
+    $page = Livewire::test(SettingsPage::class, ['isDisabled' => true]);
+    $item = array_key_first($page->get('data.playlist'));
+
+    expect(callField($page, 'checkVideo')['video'])->toMatchArray(['id' => 'vid-1'])
+        ->and(callField($page, 'checkVideo', field: "form.playlist.{$item}.video_id")['video'])->toMatchArray(['id' => 'vid-1']);
+
+    $page->set('data.video_id', 'vid-secret')->call('save');
+    expect(callField($page, 'checkVideo'))->toMatchArray(['ok' => false, 'reason' => 'refused']);
 });
 
 it('refuses to remove the Video of a disabled or a hidden field', function () {

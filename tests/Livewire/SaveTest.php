@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Lakeview\Filament\Tests\Support\Lakeview;
+use Lakeview\Filament\Tests\Support\SettingsPage;
 use Lakeview\Sdk\Requests\Videos\GetRequest;
+use Livewire\Livewire;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
 use Workbench\App\Models\Lesson;
@@ -86,4 +88,36 @@ it('knows the saved IDs of a Repeater, also when its items move', function () {
 
     $first = array_key_first($page->get('data.clips'));
     $page->set("data.clips.{$first}.video_id", 'vid-gone')->call('save')->assertHasFormErrors(["clips.{$first}.video_id"]);
+});
+
+it('saves a form without a record while Lakeview is down, when its Videos did not change', function (array $saved) {
+    signIn();
+    SettingsPage::$saved = $saved;
+    Saloon::fake([]);
+
+    Livewire::test(SettingsPage::class)->call('save')->assertHasNoErrors();
+
+    expect(SettingsPage::$saved)->toBe(['video_id' => null, 'playlist' => [], 'clips' => [], ...json_decode(json_encode($saved), true)]);
+    Saloon::assertNothingSent();
+})->with([
+    'one field' => [['video_id' => 'vid-gone']],
+    'a simple Repeater, which keeps a plain list of IDs' => [['playlist' => ['vid-gone', 'vid-2']]],
+    'a collection, as the cast AsCollection gives' => [fn () => ['clips' => collect([['video_id' => 'vid-gone']])]],
+]);
+
+it('asks Lakeview about a changed ID in a form without a record, and only until it was saved', function () {
+    signIn();
+    SettingsPage::$saved = ['playlist' => ['vid-1']];
+    $page = Livewire::test(SettingsPage::class);
+    $path = 'data.playlist.'.array_key_first($page->get('data.playlist')).'.video_id';
+
+    Saloon::fake([GetRequest::class => Lakeview::error(404, 'resource_not_found')]);
+    $page->set($path, 'vid-gone')->call('save')->assertHasErrors($path);
+
+    Saloon::fake([GetRequest::class => Lakeview::video('vid-2')]);
+    $page->set($path, 'vid-2')->call('save')->assertHasNoErrors();
+    expect(SettingsPage::$saved['playlist'])->toBe(['vid-2']);
+
+    Saloon::fake([GetRequest::class => Lakeview::error(500, 'server_error')]);
+    $page->call('save')->assertHasNoErrors();
 });

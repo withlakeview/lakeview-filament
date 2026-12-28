@@ -10,10 +10,8 @@ use Filament\Forms\Components\Field;
 use Filament\Forms\Components\Repeater;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Support\Components\Attributes\Exposed;
-use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Lakeview\Filament\Library\BrokenSetup;
@@ -217,37 +215,17 @@ class LakeviewVideo extends Field
     }
 
     /**
-     * Only a Video that was uploaded in this form gets a new title. The mark stays in the form
-     * until the first save. It is sealed, because the browser could change it. It names the
-     * field, because a cloned item of a Repeater brings the mark of the item that it came from.
+     * Only a Video that was uploaded in this form gets a new title, at the first save. The note
+     * names the item of a Repeater, so a cloned item does not get it.
      */
     private function markAsNew(?string $videoId): void
     {
-        $page = $this->getLivewire();
-        $path = $this->getNewUploadPath();
-
-        if ($videoId === null) {
-            data_forget($page, $path);
-        } elseif (str_contains($path, '.')) {
-            // Without a parent, the path is a property of the page, and the page does not have it.
-            data_set($page, $path, Crypt::encryptString("{$this->getStatePath()} {$videoId}"));
-        }
+        PageNotes::set($this->getLivewire(), "new.{$this->getStatePath()}", $videoId);
     }
 
     private function isMarkedAsNew(string $videoId): bool
     {
-        $mark = data_get($this->getLivewire(), $this->getNewUploadPath());
-
-        try {
-            return is_string($mark) && Crypt::decryptString($mark) === "{$this->getStatePath()} {$videoId}";
-        } catch (DecryptException) {
-            return false;
-        }
-    }
-
-    private function getNewUploadPath(): string
-    {
-        return "{$this->getStatePath()}_new_upload";
+        return PageNotes::get($this->getLivewire(), "new.{$this->getStatePath()}") === $videoId;
     }
 
     /** Filament calls this at each save, after the rules. */
@@ -341,7 +319,7 @@ class LakeviewVideo extends Field
     {
         $videoId = $this->getState();
 
-        return is_string($videoId) && ($this->canChange() || in_array($videoId, $this->getSavedVideoIds(), true))
+        return is_string($videoId) && ($this->canChange() || in_array($videoId, $this->getKnownVideoIds(), true))
             ? $videoId
             : null;
     }
@@ -481,8 +459,8 @@ class LakeviewVideo extends Field
     {
         parent::dehydrateState($state, $isDehydrated);
 
-        // A Repeater that stores its items as JSON would save the marks in the record.
-        Arr::forget($state, [$this->getUploadMarkPath(), $this->getNewUploadPath()]);
+        // A Repeater that stores its items as JSON would save the mark in the record.
+        Arr::forget($state, $this->getUploadMarkPath());
     }
 
     /** @return array<mixed> */
@@ -499,14 +477,21 @@ class LakeviewVideo extends Field
     /** A changed ID must be a Video in Lakeview. An ID that did not change never blocks a save. */
     private function findSaveError(mixed $videoId): ?string
     {
-        if (in_array($videoId, $this->getSavedVideoIds(), true)) {
+        if (in_array($videoId, $this->getKnownVideoIds(), true)) {
             return null;
         }
 
         try {
-            return is_string($videoId) && app(VideoLibrary::class)->has($videoId)
-                ? null
-                : 'This video is no longer in Lakeview.';
+            if (! is_string($videoId) || ! app(VideoLibrary::class)->has($videoId)) {
+                return 'This video is no longer in Lakeview.';
+            }
+
+            // Without this check, a person who can only view could make a Video known.
+            if ($this->canChange()) {
+                $this->rememberVideo($videoId);
+            }
+
+            return null;
         } catch (LakeviewException $exception) {
             report(self::canWorkLater($exception) ? $exception : BrokenSetup::from($exception));
 
@@ -517,35 +502,35 @@ class LakeviewVideo extends Field
     }
 
     /**
-     * The IDs that the record already has in this field. In a Repeater that stores its items
-     * as JSON, an item gets a new key at each load, so any ID of any item counts as saved.
+     * The IDs that the form was loaded with, and those that Lakeview confirmed on a save. The form
+     * can have no record, and an item of a Repeater can move, so they count for each field of the
+     * page with this name.
      *
      * @return list<string>
      */
-    private function getSavedVideoIds(): array
+    private function getKnownVideoIds(): array
     {
-        $record = $this->getRecord();
-        $path = $this->getStatePath();
+        return PageNotes::get($this->getLivewire(), "known.{$this->getName()}") ?? [];
+    }
 
-        if (! $record instanceof Model || $path === null) {
-            return [];
+    private function rememberVideo(string $videoId): void
+    {
+        PageNotes::set($this->getLivewire(), "known.{$this->getName()}", array_values(array_unique([...$this->getKnownVideoIds(), $videoId])));
+    }
+
+    /** Filament calls this each time that the server fills the form, and never for a value from the browser. */
+    public function callAfterStateHydrated(): static
+    {
+        parent::callAfterStateHydrated();
+
+        // A simple Repeater still has the plain ID in the place of the item at this moment.
+        $videoId = $this->getRawState() ?? data_get($this->getLivewire(), (string) $this->getContainer()->getStatePath());
+
+        if (is_string($videoId)) {
+            $this->rememberVideo($videoId);
         }
 
-        $rootPath = $this->getModelRootContainer()->getStatePath();
-
-        if (filled($rootPath)) {
-            $path = Str::after($path, "{$rootPath}.");
-        }
-
-        $attribute = Str::before($path, '.');
-        $saved = Arr::dot([$attribute => $record->getOriginal($attribute)]);
-        $name = Str::afterLast($path, '.');
-
-        return array_values(array_filter(
-            $saved,
-            static fn (mixed $value, string $key): bool => is_string($value) && Str::afterLast($key, '.') === $name,
-            ARRAY_FILTER_USE_BOTH,
-        ));
+        return $this;
     }
 
     private static function canWorkLater(LakeviewException $exception): bool

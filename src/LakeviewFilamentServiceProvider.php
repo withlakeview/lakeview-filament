@@ -8,6 +8,7 @@ use Filament\Support\Assets\AlpineComponent;
 use Filament\Support\Assets\Css;
 use Filament\Support\Facades\FilamentAsset;
 use Lakeview\Filament\Commands\SetupCommand;
+use Lakeview\Filament\Forms\PageNotes;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -25,6 +26,8 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
 
     public function packageBooted(): void
     {
+        PageNotes::register();
+
         FilamentAsset::register([
             AlpineComponent::make('video-field', __DIR__.'/../dist/video-field.js'),
             AlpineComponent::make('video-column', __DIR__.'/../dist/video-column.js'),
