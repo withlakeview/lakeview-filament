@@ -16,6 +16,7 @@ use Lakeview\Sdk\Requests\Uploads\CreateSessionRequest;
 use Lakeview\Sdk\Requests\Uploads\FinalizeRequest;
 use Lakeview\Sdk\Requests\Uploads\ResumeSessionRequest;
 use Lakeview\Sdk\Requests\Videos\GetRequest;
+use Lakeview\Sdk\Requests\Videos\ListRequest;
 use Livewire\Livewire;
 use Saloon\Exceptions\Request\FatalRequestException;
 use Saloon\Http\Faking\MockResponse;
@@ -277,4 +278,28 @@ it('publishes the migration of the Status Copy', function () {
     expect($files)->toHaveCount(1)
         ->and(array_key_first($files))->toBeFile()
         ->and(array_first($files))->toEndWith('_create_lakeview_status_copies_table.php');
+});
+
+it('says that the setup is broken when the token has a line break, and never shows the token', function () {
+    signIn();
+    config(['lakeview-sdk.token' => "lkv_secret\nvalue", 'app.debug' => true]);
+    app()->forgetInstance(Sdk::class);
+    Exceptions::fake();
+    Saloon::fake([
+        GetRequest::class => Lakeview::video(),
+        ListRequest::class => Lakeview::videos([]),
+        CreateSessionRequest::class => Lakeview::sessionWithParts(total: 1, status: 201),
+    ]);
+    $page = editLesson(lessonWith('vid-1'));
+
+    foreach ([['checkVideo', []], ['startUpload', ['name' => 'lesson.mp4', 'size' => 8]], ['listVideos', []]] as [$method, $arguments]) {
+        $answer = callField($page, $method, $arguments);
+        expect($answer)->toMatchArray(['ok' => false, 'reason' => 'unavailable', 'message' => UNAVAILABLE])
+            ->and($answer['cause'])->toContain('The Lakeview token has a space or a line break in it.', 'LAKEVIEW_SDK_TOKEN')->not->toContain('lkv_secret');
+    }
+    $page->fillForm(['video_id' => 'vid-2'])->call('save')->assertHasFormErrors(['video_id' => UNAVAILABLE]);
+
+    Saloon::assertNothingSent();
+    Exceptions::assertReportedCount(4);
+    Exceptions::assertReported(fn (BrokenSetup $problem) => ! str_contains((string) $problem, 'lkv_secret'));
 });

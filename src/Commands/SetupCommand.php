@@ -40,15 +40,8 @@ class SetupCommand extends Command
 
     private function checkToken(LakeviewAccount $account): bool
     {
-        $token = trim((string) config('lakeview-sdk.token'));
-
-        if ($token === '') {
+        if (blank(config('lakeview-sdk.token'))) {
             return $this->refuseToken('There is no Lakeview token.');
-        }
-
-        // Without this check, the HTTP client throws an error that can show the token.
-        if (preg_match('/[\s[:cntrl:]]/', $token) === 1) {
-            return $this->refuseToken('The Lakeview token has a space or a line break in it.');
         }
 
         try {

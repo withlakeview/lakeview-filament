@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Schema;
 use Lakeview\Filament\Library\BrokenSetup;
 use Lakeview\Filament\Library\StatusCopy;
 use Lakeview\Filament\Tests\Support\Lakeview;
+use Lakeview\Sdk\Lakeview as Sdk;
 use Lakeview\Sdk\Requests\Videos\GetRequest;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -210,4 +211,17 @@ it('works without the table of the Status Copy', function () {
 
     expect(checkTable($page)['vid-1'])->toContain('Failed');
     Exceptions::assertReported(fn (BrokenSetup $problem) => str_contains($problem->getMessage(), 'php artisan vendor:publish --tag=lakeview-filament-migrations'));
+});
+
+it('keeps the table when the token has a line break, and tells the developer', function () {
+    signIn();
+    config(['lakeview-sdk.token' => "lkv_secret\nvalue"]);
+    app()->forgetInstance(Sdk::class);
+    Exceptions::fake();
+    Saloon::fake([GetRequest::class => Lakeview::video('vid-1')]);
+
+    expect(checkTable(listLessons('vid-1')))->toBe([]);
+
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (BrokenSetup $problem) => str_contains($problem->getMessage(), 'has a space or a line break in it') && ! str_contains((string) $problem, 'lkv_secret'));
 });

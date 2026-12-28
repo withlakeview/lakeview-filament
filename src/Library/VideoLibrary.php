@@ -76,7 +76,7 @@ final readonly class VideoLibrary
         }
 
         try {
-            $session = $this->lakeview->uploads()->createSession([
+            $session = $this->lakeview()->uploads()->createSession([
                 'file_name' => $fileName,
                 'file_size' => $fileSize,
                 'content_type' => self::CONTENT_TYPES[$ending],
@@ -126,7 +126,7 @@ final readonly class VideoLibrary
         $sessionId = $this->unseal($reference, $owner)['upload'];
 
         try {
-            return $this->partsToSend($this->lakeview->uploads()->resumeSession($sessionId));
+            return $this->partsToSend($this->lakeview()->uploads()->resumeSession($sessionId));
         } catch (LakeviewException $exception) {
             if ($exception->status === 404) {
                 throw UploadProblem::ended('expired', $exception);
@@ -136,7 +136,7 @@ final readonly class VideoLibrary
                 throw $exception;
             }
 
-            $session = $this->lakeview->uploads()->get($sessionId);
+            $session = $this->lakeview()->uploads()->get($sessionId);
 
             return match ($session->status) {
                 'completed', 'finalizing' => ['partSize' => $session->partSize, 'parts' => []],
@@ -155,7 +155,7 @@ final readonly class VideoLibrary
         $sessionId = $this->unseal($reference, $owner)['upload'];
 
         try {
-            $this->lakeview->uploads()->cancel($sessionId);
+            $this->lakeview()->uploads()->cancel($sessionId);
         } catch (LakeviewException $exception) {
             // The Upload Session is gone or over, so there is nothing to cancel.
             if (! in_array($exception->status, [404, 409], true)) {
@@ -177,7 +177,7 @@ final readonly class VideoLibrary
 
         try {
             // Lakeview reads the ETags from storage, so the browser does not have to send them.
-            $session = $this->lakeview->uploads()->resumeSession($sessionId);
+            $session = $this->lakeview()->uploads()->resumeSession($sessionId);
         } catch (LakeviewException $exception) {
             return match ($exception->status) {
                 404 => throw UploadProblem::ended('expired', $exception),
@@ -238,7 +238,7 @@ final readonly class VideoLibrary
      */
     public function has(string $videoId): bool
     {
-        return $this->read($videoId, $this->lakeview->connector())->status !== StatusCopy::MISSING;
+        return $this->read($videoId, $this->lakeview()->connector())->status !== StatusCopy::MISSING;
     }
 
     /**
@@ -272,10 +272,22 @@ final readonly class VideoLibrary
             ->mapWithKeys(static fn (string $videoId): array => [$videoId => new GetRequest($videoId)])
             ->all();
 
+        if ($requests === []) {
+            return [];
+        }
+
         $checked = [];
         $fault = null;
 
-        foreach ($this->askAtOnce($requests) as $videoId => $response) {
+        try {
+            $responses = $this->askAtOnce($requests);
+        } catch (LakeviewException $exception) {
+            report(BrokenSetup::from($exception));
+
+            return [];
+        }
+
+        foreach ($responses as $videoId => $response) {
             try {
                 $values = $this->readAnswer($requests[$videoId], $response);
             } catch (LakeviewException $exception) {
@@ -342,10 +354,18 @@ final readonly class VideoLibrary
         }
     }
 
+    /** @throws LakeviewException When the token cannot be sent. */
+    private function lakeview(): Lakeview
+    {
+        LakeviewAccount::checkToken();
+
+        return $this->lakeview;
+    }
+
     /** Tries once and does not wait long: a person waits, or the page asks again later. */
     private function impatientConnector(): LakeviewConnector
     {
-        $connector = $this->lakeview->connector();
+        $connector = $this->lakeview()->connector();
         $connector->tries = 1;
         $connector->middleware()->onRequest(static function (PendingRequest $request): void {
             $request->config()->merge(['connect_timeout' => 2, 'timeout' => 4]);
@@ -519,7 +539,7 @@ final readonly class VideoLibrary
     /** @param  list<UploadSessionCompletedPartsData>  $parts */
     private function finalize(UploadSessionData $session, array $parts): string
     {
-        $video = $this->lakeview->uploads()->finalize($session->id, [
+        $video = $this->lakeview()->uploads()->finalize($session->id, [
             'parts' => array_map(
                 static fn (UploadSessionCompletedPartsData $part): array => ['part_number' => $part->partNumber, 'etag' => $part->etag],
                 $parts,
@@ -532,7 +552,7 @@ final readonly class VideoLibrary
     /** The Video that an earlier finalize made. The form then asks for its status. */
     private function videoOf(string $sessionId, LakeviewException $cause): string
     {
-        $session = $this->lakeview->uploads()->get($sessionId);
+        $session = $this->lakeview()->uploads()->get($sessionId);
 
         return match ($session->status) {
             'completed' => $session->videoId ?? throw $cause,
