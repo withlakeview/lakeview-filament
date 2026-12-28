@@ -37,6 +37,28 @@ final class Lakeview
         return self::document('video', $id, $attributes, $status);
     }
 
+    /** @param  list<string>  $actions  What the token can do. */
+    public static function capabilities(array $actions = ['list_videos', 'update_video_metadata', 'show_upload_session', 'start_upload_session']): MockResponse
+    {
+        return MockResponse::make(['data' => ['id' => '42', 'type' => 'capabilities', 'attributes' => [
+            'actions' => array_map(fn (string $name): array => [
+                'name' => $name,
+                'ability' => 'any',
+                'feature' => null,
+                'cost_model' => ['meters' => []],
+                'operation' => ['method' => 'get', 'path' => '/any'],
+            ], $actions),
+            'plan' => ['webinars' => false, 'studio' => false],
+            'test_account' => null,
+        ]]]);
+    }
+
+    /** @param  list<string>  $origins */
+    public static function allowedAddresses(array $origins = []): MockResponse
+    {
+        return MockResponse::make(['data' => ['id' => '42', 'type' => 'team-embed-origins', 'attributes' => ['origins' => $origins]]]);
+    }
+
     public static function error(int $status, string $code, ?string $detail = null): MockResponse
     {
         return MockResponse::make(['errors' => [[
