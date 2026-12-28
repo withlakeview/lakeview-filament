@@ -1,6 +1,6 @@
 # Lakeview for Filament
 
-A form field for Filament that sends a video file to [Lakeview](https://withlakeview.com) and keeps its Video ID on your record.
+A form field for Filament that sends a video file to [Lakeview](https://withlakeview.com) and keeps its Video ID on your record, and a table column that shows its poster and status.
 
 This package is in development and is not published yet.
 
