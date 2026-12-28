@@ -109,8 +109,9 @@ it('opens Save again when an item of a Repeater is removed during its upload', f
 
 it('keeps the Attached Video when the upload of another one is cancelled', function () {
     signIn();
-    $this->standIn(['parts' => [2 => ['delay' => 5000]]]);
+    $this->standIn(['parts' => [2 => ['delay' => 5000]], 'videos' => READY]);
     $page = openLesson($lesson = Lesson::factory()->create(['video_id' => 'vid-1']));
+    $page->assertSee('play');
     dropFile($page, 'lesson.mp4', 10);
 
     $page->assertSee('Uploading, ')->press('Cancel')->assertSee('play')
@@ -230,8 +231,16 @@ it('keeps its height in each state', function (int $width) {
     signIn();
     $heights = [];
 
-    $page = openLesson(Lesson::factory()->create(['video_id' => 'vid-1']))->resize($width, 800)->assertSee('play');
-    $heights['attached'] = rowHeight($page);
+    $this->standIn(['videos' => [
+        ...READY,
+        'vid-2' => [['status' => 'rejected']],
+        'vid-3' => [['status' => 'archived']],
+        'vid-4' => [['status' => 'processing', 'title' => str_repeat('a very long title ', 14)]],
+    ]]);
+    foreach (['vid-1' => 'play', 'vid-2' => 'over a limit', 'vid-3' => 'archived', 'vid-4' => PREPARING, 'vid-5' => 'no longer'] as $id => $text) {
+        $page = openLesson(Lesson::factory()->create(['video_id' => $id]))->resize($width, 800)->assertSee($text);
+        $heights[$id] = rowHeight($page);
+    }
 
     $page = openLesson(Lesson::factory()->create())->resize($width, 800)->assertSee('No video yet');
     $heights['empty'] = rowHeight($page);

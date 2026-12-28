@@ -14,7 +14,11 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
 {
     public function configurePackage(Package $package): void
     {
-        $package->name('lakeview-filament')->hasConfigFile()->hasViews();
+        $package
+            ->name('lakeview-filament')
+            ->hasConfigFile()
+            ->hasViews()
+            ->hasMigration('create_lakeview_status_copies_table');
     }
 
     public function packageBooted(): void

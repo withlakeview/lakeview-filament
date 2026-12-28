@@ -6,7 +6,7 @@
  *
  * - `start({ name, size })` gives `{ reference, partSize, parts: [{ number, url }] }`.
  * - `resume({ reference })` gives `{ partSize, parts }` with only the parts that are missing.
- * - `finish({ reference })` makes the Video. It is safe to repeat: one upload gives one Video.
+ * - `finish({ reference })` makes the Video and gives `{ videoId }`. It is safe to repeat: one upload gives one Video.
  * - `cancel({ reference })` ends the upload in Lakeview.
  * - `explainRefusedSite()` always answers `ok: false`, with the texts for that problem.
  */
@@ -23,7 +23,7 @@ export class Upload {
     }
 
     /**
-     * Rejects with an `UploadError`, or with another error when the server did not answer.
+     * Resolves to `{ videoId }`. Rejects with an `UploadError`, or with another error when the server did not answer.
      * Call it again after that: it then sends only the parts that are missing.
      */
     async run() {
@@ -36,7 +36,7 @@ export class Upload {
             await this.sendParts(parts.map((part) => part.number))
 
             this.onFinishing()
-            await this.askUntilDone(() => this.server.finish({ reference: this.reference }))
+            return await this.askUntilDone(() => this.server.finish({ reference: this.reference }))
         } catch (error) {
             if (['ended', 'not_accepted'].includes(error.reason)) this.reference = null
             throw error

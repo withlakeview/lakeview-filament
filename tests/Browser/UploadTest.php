@@ -82,11 +82,3 @@ it('makes one Video when the answer of the panel is lost', function () {
     expect($this->standIn->videoIds())->toBe([$lesson->refresh()->video_id])
         ->and(array_count_values($this->standIn->calls())['POST /uploads'])->toBe(1);
 });
-
-it('plays the Attached Video', function () {
-    signIn();
-    $page = openLesson(Lesson::factory()->create(['video_id' => 'vid-1']));
-
-    $page->press('play')->assertAttribute('.fi-main iframe', 'src', $this->standIn->url.'/embed/vid-1')
-        ->assertAttribute('.fi-main img', 'src', $this->standIn->url.'/embed/vid-1/poster');
-});

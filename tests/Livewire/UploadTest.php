@@ -39,7 +39,7 @@ it('turns a file into an Attached Video', function () {
         ['number' => 2, 'url' => 'https://storage.example.test/2'],
     ]]);
 
-    expect(callField($page, 'finishUpload', ['reference' => $started['reference']]))->toBe(['ok' => true]);
+    expect(callField($page, 'finishUpload', ['reference' => $started['reference']]))->toBe(['ok' => true, 'videoId' => 'vid-1']);
     $page->call('save')->assertHasNoFormErrors();
 
     expect($lesson->refresh()->video_id)->toBe('vid-1');
@@ -161,7 +161,7 @@ it('uses the Video that Lakeview made when the answer to finalize is lost', func
     $page = editLesson();
     $reference = callField($page, 'startUpload', ['name' => 'lesson.mp4', 'size' => 8])['reference'];
 
-    expect(callField($page, 'finishUpload', ['reference' => $reference]))->toBe(['ok' => true]);
+    expect(callField($page, 'finishUpload', ['reference' => $reference]))->toBe(['ok' => true, 'videoId' => 'vid-1']);
 
     $page->assertSchemaStateSet(['video_id' => 'vid-1']);
     Saloon::mockClient()->assertSentCount(1, CreateSessionRequest::class);
@@ -177,7 +177,7 @@ it('gives the same Video when the browser asks to finish again', function () {
     $page = editLesson();
     $reference = callField($page, 'startUpload', ['name' => 'lesson.mp4', 'size' => 8])['reference'];
 
-    expect(callField($page, 'finishUpload', ['reference' => $reference]))->toBe(['ok' => true]);
+    expect(callField($page, 'finishUpload', ['reference' => $reference]))->toBe(['ok' => true, 'videoId' => 'vid-1']);
 
     $page->assertSchemaStateSet(['video_id' => 'vid-1']);
     Saloon::assertNotSent(FinalizeRequest::class);

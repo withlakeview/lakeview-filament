@@ -11,6 +11,7 @@ env:
   LAKEVIEW_PLAYER_URL: "https://player.example"
 
 migrations:
+  - database/migrations
   - workbench/database/migrations
 
 seeders:

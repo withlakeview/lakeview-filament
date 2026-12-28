@@ -1,5 +1,5 @@
 @php
-    $isDisabled = $isDisabled();
+    $isEditable = $canChange();
 @endphp
 
 <x-dynamic-component :component="$getFieldWrapperView()" :field="$field">
@@ -8,28 +8,34 @@
         x-load-src="{{ \Filament\Support\Facades\FilamentAsset::getAlpineComponentSrc('video-field', 'lakeview/filament') }}"
         x-data="lakeviewVideo({
                     state: $wire.$entangle(@js($getStatePath())),
+                    video: @js($getLastKnownVideo()),
+                    canChange: @js($isEditable),
                     playerUrl: @js(rtrim((string) config('lakeview-filament.player_url'), '/')),
                     uploadMarkPath: @js($getUploadMarkPath()),
                 })"
         wire:ignore
-        wire:key="{{ $getLivewireKey() }}.lakeview-video.{{ $isDisabled ? 'disabled' : 'enabled' }}"
-        @unless ($isDisabled)
+        wire:key="{{ $getLivewireKey() }}.lakeview-video.{{ $isEditable ? 'enabled' : 'disabled' }}"
+        @if ($isEditable)
             x-on:dragover.prevent="isDraggedOver = true"
             x-on:dragleave="isDraggedOver = $root.contains($event.relatedTarget)"
             x-on:drop.prevent="send($event.dataTransfer.files[0])"
             x-bind:class="{ 'is-dragged-over': isDraggedOver }"
-        @endunless
+        @endif
         {{ $getExtraAttributeBag()->class(['lakeview-video']) }}
     >
         <div class="lakeview-video-row">
             <div class="lakeview-video-poster">
-                <template x-if="row === 'attached'">
-                    <img x-bind:src="posterUrl" alt="" />
+                {{-- The keyboard and a screen reader use the button with a text, next to the poster. --}}
+                <template x-if="row === 'ready' && video.posterUrl">
+                    <button type="button" tabindex="-1" aria-hidden="true" x-on:click="isPlaying = ! isPlaying">
+                        <img x-bind:src="video.posterUrl" alt="" />
+                        <x-filament::icon icon="heroicon-s-play" />
+                    </button>
                 </template>
                 <div class="lakeview-video-spinner" x-cloak x-show="row === 'preparing'">
                     <x-filament::loading-indicator />
                 </div>
-                <div x-show="! ['attached', 'preparing'].includes(row)">
+                <div x-show="row !== 'preparing' && ! (row === 'ready' && video.posterUrl)">
                     <x-filament::icon icon="heroicon-o-film" />
                 </div>
             </div>
@@ -56,16 +62,18 @@
                     <div class="lakeview-video-line" x-text="progress"></div>
                 </div>
 
-                <button
-                    type="button"
-                    class="lakeview-video-link"
-                    x-show="row === 'attached'"
-                    x-on:click="isPlaying = ! isPlaying"
-                    x-text="isPlaying ? 'close player' : 'play'"
-                ></button>
+                <div class="lakeview-video-line" x-show="row === 'ready'">
+                    <span x-show="video.length" x-text="`${video.length}, `"></span><button
+                        type="button"
+                        class="lakeview-video-link"
+                        x-bind:aria-expanded="isPlaying"
+                        x-on:click="isPlaying = ! isPlaying"
+                        x-text="isPlaying ? 'close player' : 'play'"
+                    ></button>
+                </div>
             </div>
 
-            @unless ($isDisabled)
+            @if ($isEditable)
                 <div class="lakeview-video-buttons" x-cloak>
                     <input
                         type="file"
@@ -88,7 +96,7 @@
                         Try again
                     </x-filament::button>
 
-                    {{-- Filament turns its buttons off during each Livewire call. This target is no call, so Cancel always works. --}}
+                    {{-- Filament turns its buttons off during each Livewire call. The target "none" is no call, so these buttons always work. --}}
                     <x-filament::button
                         size="sm"
                         color="gray"
@@ -99,15 +107,36 @@
                     >
                         Cancel
                     </x-filament::button>
+
+                    <x-filament::button
+                        size="sm"
+                        color="gray"
+                        wire:target="none"
+                        x-show="canReplace"
+                        x-on:click="$refs.file.click()"
+                    >
+                        Replace
+                    </x-filament::button>
+
+                    <x-filament::button
+                        size="sm"
+                        color="danger"
+                        outlined
+                        wire:target="none"
+                        x-show="canReplace"
+                        x-on:click="remove()"
+                    >
+                        Remove
+                    </x-filament::button>
                 </div>
-            @endunless
+            @endif
         </div>
 
         <template x-if="isProblem && problem.cause">
-            <div class="lakeview-video-under" x-text="problem.cause"></div>
+            <div class="lakeview-video-under lakeview-video-cause" x-text="problem.cause"></div>
         </template>
 
-        <template x-if="row === 'attached' && isPlaying">
+        <template x-if="row === 'ready' && isPlaying">
             <div class="lakeview-video-under">
                 <iframe
                     x-bind:src="embedUrl"

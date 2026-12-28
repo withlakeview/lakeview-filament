@@ -1,69 +1,121 @@
 import { Upload } from './upload.js'
 
+const CHECK_EVERY = 5000
+const LONGEST_WAIT = 60000
+
 /** The Alpine component of the field: it connects the page and Livewire to the upload. */
-export default function lakeviewVideo({ state, playerUrl, uploadMarkPath }) {
+export default function lakeviewVideo({ state, video, canChange, playerUrl, uploadMarkPath }) {
     // Not in the component: Alpine must not wrap these.
     let upload = null
     let form = null
+    let timer = null
+    let latestCheck = null
+    // How many checks in a row got no answer from the panel itself.
+    let failures = 0
 
     return {
         // The ID of the Attached Video. The server sets it when the upload ends.
         state,
-        // The step of the upload in this page: null, `uploading`, `stopped`, `refused`,
-        // `unavailable` or `preparing`.
+        // What is known of the Attached Video: `id`, and after an answer also `status`,
+        // `title`, `length`, `posterUrl` and `isFinal`.
+        video: { id: null },
+        // The step of an upload in this page: null, `uploading`, `stopped`, `refused` or
+        // `unavailable`. During it, the Attached Video stays what it was.
         step: null,
+        // Lakeview gave no answer to the last check.
+        isSilent: false,
+        needsCheck: false,
         file: { name: '', size: 0 },
         sent: 0,
         isFinishing: false,
-        // What went wrong: `title` and `line` for the editor, `cause` for the developer.
+        // What went wrong: `title`, `line` and `advice` for the editor, `cause` for the developer.
         problem: {},
         isPlaying: false,
         isDraggedOver: false,
 
         init() {
             form = this.$el.closest('form')
+            this.video = video ?? { id: this.state }
+            this.onVisible = () => this.needsCheck && this.check()
+            document.addEventListener('visibilitychange', this.onVisible)
+            // `run` follows the Video of its own upload.
+            this.$watch('state', (id) => this.step === 'uploading' || this.follow(id))
+            if (this.state) this.startChecks()
             // A cloned item of a Repeater brings the mark of the item that it came from.
             if (this.$wire.$get(uploadMarkPath)) this.markUpload(false)
         },
 
         destroy() {
             upload?.stop()
+            this.stopChecks()
+            document.removeEventListener('visibilitychange', this.onVisible)
             this.unlockSave()
         },
 
         /** What the row shows. Each state has its texts in `texts` and its buttons in the view. */
         get row() {
-            if (this.step && this.step !== 'preparing') return this.step
+            if (this.step) return this.step
             if (!this.state) return 'empty'
-            return this.step ?? 'attached'
+            // The setup can also be found broken by a check.
+            if (this.problem.title) return 'unavailable'
+            return ROWS[this.video.status] ?? 'unknown'
         },
 
         get texts() {
-            return {
+            const texts = {
                 empty: {
                     title: 'No video yet',
-                    line: 'Drop a file on this row, or use a button.',
+                    advice: 'Drop a file on this row, or use a button.',
                 },
                 uploading: { title: this.file.name },
                 stopped: this.problem,
                 refused: this.problem,
                 unavailable: this.problem,
+                unknown: {
+                    title: this.video.title ?? 'Video',
+                    line: this.isSilent
+                        ? "Lakeview didn't answer. The status shows here when it does."
+                        : '',
+                },
                 preparing: {
-                    title: this.file.name,
+                    title: this.video.title ?? 'Video',
                     line: 'Lakeview is preparing your video. You can save now.',
                 },
-                attached: { title: 'Video' },
+                ready: { title: this.video.title },
+                failed: {
+                    title: "Lakeview couldn't prepare this video.",
+                    advice: 'Replace it with another file, or remove it.',
+                },
+                rejected: {
+                    title: 'This video is over a limit of your Lakeview plan or of Lakeview itself.',
+                    advice: 'Replace it with a different file, or remove it.',
+                },
+                archived: {
+                    title: "This video is archived in Lakeview and can't play.",
+                    advice: 'Replace it with another file, or remove it.',
+                },
+                missing: {
+                    title: 'This video is no longer in Lakeview.',
+                    advice: 'Upload another one, or remove it.',
+                },
             }[this.row]
+
+            // Advice is only for a person who can follow it.
+            return { title: texts.title, line: texts.line ?? (canChange ? texts.advice : '') }
         },
 
         get isProblem() {
-            return ['stopped', 'refused', 'unavailable'].includes(this.row)
+            return PROBLEMS.includes(this.row)
         },
 
         /** A stopped upload, or one that never started, must give the row back to the old Video. */
         get canCancel() {
-            if (['uploading', 'stopped'].includes(this.row)) return true
-            return this.isProblem && Boolean(this.state)
+            if (['uploading', 'stopped'].includes(this.step)) return true
+            return Boolean(this.step && this.state)
+        },
+
+        get canReplace() {
+            return !['empty', 'unavailable'].includes(this.row) && !this.step
         },
 
         get percent() {
@@ -74,19 +126,96 @@ export default function lakeviewVideo({ state, playerUrl, uploadMarkPath }) {
             return `Uploading, ${this.percent}% of ${formatSize(this.file.size)}`
         },
 
-        get posterUrl() {
-            return `${playerUrl}/embed/${this.state}/poster`
+        get embedUrl() {
+            return `${playerUrl}/embed/${this.video.id}`
         },
 
-        get embedUrl() {
-            return `${playerUrl}/embed/${this.state}`
+        /** Makes this Video the one of the row, with what is known of it. */
+        follow(id, known = {}) {
+            if (id === this.video.id) return
+            this.stopChecks()
+            this.isPlaying = false
+            this.problem = {}
+            this.video = { id, ...known }
+            if (id) this.startChecks()
+        },
+
+        startChecks() {
+            this.needsCheck = true
+            this.isSilent = false
+            failures = 0
+            this.check()
+        },
+
+        stopChecks() {
+            this.needsCheck = false
+            latestCheck = null
+            clearTimeout(timer)
+        },
+
+        /** Asks for the status, and again after a time until it is final. */
+        async check() {
+            clearTimeout(timer)
+            const isCurrent = () => latestCheck === check && !document.hidden
+            const check = (latestCheck = {})
+
+            const answer = await inTurn(() => isCurrent() && this.askForVideo())
+            // A visible tab starts a new check.
+            if (!isCurrent()) return
+
+            if (answer?.reason === 'unavailable') {
+                this.problem = problemOf(answer, this.file)
+                return this.stopChecks()
+            }
+            if (answer?.ok && answer.video.id === this.video.id) {
+                this.video = answer.video
+                if (answer.video.isFinal) return this.stopChecks()
+            }
+            if (answer?.reason === 'refused') return this.stopChecks()
+
+            this.isSilent = !answer?.ok
+            failures = answer ? 0 : failures + 1
+            const wait = CHECK_EVERY * 2 ** Math.max(failures - 1, 0)
+            timer = setTimeout(() => this.check(), Math.min(wait, LONGEST_WAIT))
+        },
+
+        /**
+         * Null without an answer. The call runs next to the other ones, so that a slow Lakeview
+         * does not hold Save. Its answer brings the state of the form as it was when the call
+         * started, and that must not replace a newer one.
+         */
+        async askForVideo() {
+            const page = this.$wire.__instance
+            const stopWatching = this.$wire.$interceptMessage(
+                ({ message, cancel, onSend, onSuccess }) => {
+                    const isCheck = ({ params }) => params[1] === 'checkVideo'
+                    if (![...message.actions].every(isCheck)) return
+
+                    let snapshot
+                    onSend(() => (snapshot = page.snapshotEncoded))
+                    onSuccess(() => page.snapshotEncoded !== snapshot && cancel())
+                },
+            )
+
+            try {
+                return await this.$callSchemaComponentMethod('checkVideo', {}, { async: true })
+            } catch {
+                return null
+            } finally {
+                stopWatching()
+            }
+        },
+
+        async remove() {
+            const answer = await this.$callSchemaComponentMethod('removeVideo')
+            if (!answer?.ok) console.error('The panel refused to remove the video.', answer)
         },
 
         async send(file) {
             this.isDraggedOver = false
             if (!file || this.step === 'uploading') return
 
-            this.cancel()
+            this.dropUpload()
             this.file = { name: file.name, size: file.size }
             this.sent = 0
             upload = new Upload(file, {
@@ -101,16 +230,18 @@ export default function lakeviewVideo({ state, playerUrl, uploadMarkPath }) {
         async run() {
             const current = upload
             this.step = 'uploading'
+            this.stopChecks()
             this.problem = {}
             this.isFinishing = false
             this.isPlaying = false
             this.lockSave()
 
             try {
-                await current.run()
+                const { videoId } = await current.run()
                 if (current !== upload) return
                 upload = null
-                this.step = 'preparing'
+                this.step = null
+                this.follow(videoId, { status: 'processing', title: nameWithoutEnding(this.file) })
             } catch (error) {
                 if (current !== upload) return
                 console.error(error)
@@ -120,10 +251,18 @@ export default function lakeviewVideo({ state, playerUrl, uploadMarkPath }) {
             this.unlockSave()
         },
 
+        /** Gives the row back to the Attached Video. */
         cancel() {
+            this.dropUpload()
+            if (this.state !== this.video.id) this.follow(this.state)
+            else if (this.state) this.startChecks()
+        },
+
+        dropUpload() {
             const current = upload
             upload = null
             this.step = null
+            this.problem = {}
             this.unlockSave()
             // Lakeview removes an upload that it could not cancel after 24 hours.
             current?.cancel().catch((error) => console.error(error))
@@ -170,6 +309,29 @@ export default function lakeviewVideo({ state, playerUrl, uploadMarkPath }) {
     }
 }
 
+const ROWS = {
+    pending: 'preparing',
+    uploading: 'preparing',
+    processing: 'preparing',
+    ready: 'ready',
+    failed: 'failed',
+    cancelled: 'failed',
+    rejected: 'rejected',
+    archived: 'archived',
+    missing: 'missing',
+}
+
+const PROBLEMS = ['stopped', 'refused', 'unavailable', 'failed', 'rejected', 'archived', 'missing']
+
+let lastTurn = Promise.resolve()
+
+/** The checks of all fields on the page run one after the other, so that many fields do not send many calls at once. */
+function inTurn(work) {
+    const turn = lastTurn.then(work)
+    lastTurn = turn.catch(() => {})
+    return turn
+}
+
 function stepAfter(error, upload) {
     if (error.reason === 'not_accepted') return 'refused'
     // With an open upload, a new try can work after the developer repairs the setup.
@@ -179,16 +341,21 @@ function stepAfter(error, upload) {
 function problemOf(error, file) {
     switch (error.reason) {
         case 'not_accepted':
-            return { title: error.message, line: 'Choose another file.' }
+            return { title: error.message, advice: 'Choose another file.' }
         case 'unavailable':
             return {
                 title: error.message,
-                line: 'You can still edit and save the rest of the form.',
+                advice: 'You can still edit and save the rest of the form.',
                 cause: error.cause,
             }
         default:
             return { title: "The upload didn't finish. Try it again.", line: file.name }
     }
+}
+
+/** Lakeview gives a new Video this title. */
+function nameWithoutEnding(file) {
+    return file.name.replace(/\.[^.]+$/, '')
 }
 
 function formatSize(bytes) {

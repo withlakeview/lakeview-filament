@@ -14,6 +14,7 @@ use Workbench\App\Models\User;
 
 const PREPARING = 'Lakeview is preparing your video. You can save now.';
 const NOT_FINISHED = "The upload didn't finish. Try it again.";
+const READY = ['vid-1' => [['status' => 'ready', 'title' => 'Tying a bowline', 'duration' => 238]]];
 const UNAVAILABLE = "Video uploads aren't available right now.";
 
 pest()->extend(TestCase::class)->in('Livewire');

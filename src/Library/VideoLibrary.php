@@ -6,11 +6,16 @@ namespace Lakeview\Filament\Library;
 
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\StringEncrypter;
+use Illuminate\Database\QueryException;
 use Lakeview\Sdk\Data\UploadSessionCompletedPartsData;
 use Lakeview\Sdk\Data\UploadSessionData;
 use Lakeview\Sdk\Data\UploadSessionPresignedUrlsData;
+use Lakeview\Sdk\Data\VideoData;
 use Lakeview\Sdk\Lakeview;
+use Lakeview\Sdk\LakeviewConnector;
 use Lakeview\Sdk\LakeviewException;
+use Lakeview\Sdk\Requests\Videos\GetRequest;
+use Saloon\Http\PendingRequest;
 
 /**
  * Every call to Lakeview, and the rules for them. It does not know Filament, so that a
@@ -156,21 +161,91 @@ final readonly class VideoLibrary
         }
     }
 
-    /** @throws LakeviewException When Lakeview gives no clear answer. */
+    /**
+     * True when the Video is in Lakeview. A person waits for this answer to save, so it tries again.
+     *
+     * @throws LakeviewException When Lakeview gives no clear answer.
+     */
     public function has(string $videoId): bool
+    {
+        return $this->read($videoId, $this->lakeview->connector())->status !== StatusCopy::MISSING;
+    }
+
+    /**
+     * Asks Lakeview for the present status, and keeps it as the Status Copy. The pages ask
+     * again by themselves, so this tries once and does not wait long.
+     *
+     * @throws LakeviewException When Lakeview gives no clear answer. The Status Copy stays as it was.
+     */
+    public function check(string $videoId): StatusCopy
+    {
+        $connector = $this->lakeview->connector();
+        $connector->tries = 1;
+        $connector->middleware()->onRequest(static function (PendingRequest $request): void {
+            $request->config()->merge(['connect_timeout' => 2, 'timeout' => 4]);
+        });
+
+        return $this->read($videoId, $connector);
+    }
+
+    /** The Status Copy, without a call to Lakeview. */
+    public function lastKnown(string $videoId): ?StatusCopy
+    {
+        try {
+            return StatusCopy::find($videoId);
+        } catch (QueryException $exception) {
+            report(BrokenSetup::noTable($exception));
+
+            return null;
+        }
+    }
+
+    private function read(string $videoId, LakeviewConnector $connector): StatusCopy
     {
         // The ID comes from a browser. It goes into an address, so only the form of an ID may pass.
         if (preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $videoId) !== 1) {
-            return false;
+            return new StatusCopy(['video_id' => $videoId, 'status' => StatusCopy::MISSING]);
         }
 
         try {
-            $this->lakeview->videos()->get($videoId);
+            return $this->copyStatus($connector->ask(new GetRequest($videoId)));
         } catch (LakeviewException $exception) {
-            return $exception->status === 404 ? false : throw $exception;
+            // Another 404 comes from a wrong address of the API, and says nothing about the Video.
+            return $exception->kind === 'resource_not_found'
+                ? $this->write($videoId, ['status' => StatusCopy::MISSING, 'poster_url' => null])
+                : throw $exception;
         }
+    }
 
-        return true;
+    private function copyStatus(VideoData $video): StatusCopy
+    {
+        $playerUrl = rtrim((string) config('lakeview-filament.player_url'), '/');
+
+        return $this->write($video->id, [
+            'status' => $video->status,
+            'title' => $video->title,
+            'duration' => $video->duration,
+            // The address in the answer can stop working. This one lasts.
+            'poster_url' => $video->thumbnailUrl === null ? null : "{$playerUrl}/embed/{$video->id}/poster",
+        ]);
+    }
+
+    /**
+     * The copy is a help, so a fault of the database does not stop an upload or a check.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    private function write(string $videoId, array $values): StatusCopy
+    {
+        $values['checked_at'] = now();
+
+        try {
+            return StatusCopy::updateOrCreate(['video_id' => $videoId], $values);
+        } catch (QueryException $exception) {
+            report(BrokenSetup::noTable($exception));
+
+            return new StatusCopy(['video_id' => $videoId, ...$values]);
+        }
     }
 
     /** @return array{partSize: int, parts: list<array{number: int, url: string}>} */
@@ -198,15 +273,17 @@ final readonly class VideoLibrary
     /** @param  list<UploadSessionCompletedPartsData>  $parts */
     private function finalize(UploadSessionData $session, array $parts): string
     {
-        return $this->lakeview->uploads()->finalize($session->id, [
+        $video = $this->lakeview->uploads()->finalize($session->id, [
             'parts' => array_map(
                 static fn (UploadSessionCompletedPartsData $part): array => ['part_number' => $part->partNumber, 'etag' => $part->etag],
                 $parts,
             ),
-        ])->id;
+        ]);
+
+        return $this->copyStatus($video)->video_id;
     }
 
-    /** The Video that an earlier finalize made. */
+    /** The Video that an earlier finalize made. The form then asks for its status. */
     private function videoOf(string $sessionId, LakeviewException $cause): string
     {
         $session = $this->lakeview->uploads()->get($sessionId);

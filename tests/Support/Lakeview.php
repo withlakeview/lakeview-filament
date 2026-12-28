@@ -44,7 +44,7 @@ final class Lakeview
             'code' => $code,
             'title' => $code,
             'detail' => $detail ?? $code,
-            'meta' => ['retryable' => $status >= 500],
+            'meta' => ['retryable' => $status === 429 || $status >= 500],
         ]]], $status);
     }
 

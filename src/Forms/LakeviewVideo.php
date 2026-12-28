@@ -12,6 +12,8 @@ use Filament\Support\Components\Attributes\Exposed;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Str;
+use Lakeview\Filament\Library\BrokenSetup;
+use Lakeview\Filament\Library\StatusCopy;
 use Lakeview\Filament\Library\UploadProblem;
 use Lakeview\Filament\Library\VideoLibrary;
 use Lakeview\Sdk\LakeviewException;
@@ -100,7 +102,25 @@ class LakeviewVideo extends Field
     public function finishUpload(mixed $reference = null): array
     {
         return $this->answer(function (VideoLibrary $library, string $owner) use ($reference): array {
-            $this->state($library->finishUpload(is_string($reference) ? $reference : '', $owner));
+            $videoId = $library->finishUpload(is_string($reference) ? $reference : '', $owner);
+            $this->state($videoId);
+            $this->callAfterStateUpdated();
+
+            return ['videoId' => $videoId];
+        });
+    }
+
+    /**
+     * Takes the Video off the form. The record changes when the form is saved, and the Video
+     * stays in Lakeview.
+     *
+     * @return array<string, mixed>
+     */
+    #[Exposed]
+    public function removeVideo(): array
+    {
+        return $this->answer(function (): array {
+            $this->state(null);
             $this->callAfterStateUpdated();
 
             return [];
@@ -108,7 +128,72 @@ class LakeviewVideo extends Field
     }
 
     /**
-     * Filament refuses a call for a hidden field, but not for a disabled one.
+     * The present status of the Attached Video. A person who can only view may ask this too.
+     *
+     * @return array<string, mixed>
+     */
+    #[Exposed]
+    #[Renderless]
+    public function checkVideo(): array
+    {
+        $videoId = $this->getVisibleVideoId();
+
+        if (Filament::auth()->guest() || $videoId === null) {
+            return ['ok' => false, 'reason' => UploadProblem::REFUSED];
+        }
+
+        try {
+            return ['ok' => true, 'video' => self::describe(app(VideoLibrary::class)->check($videoId))];
+        } catch (LakeviewException $exception) {
+            // Not in the log: the page asks again every few seconds.
+            return self::canWorkLater($exception)
+                ? ['ok' => false, 'reason' => UploadProblem::NOT_YET]
+                : self::brokenSetup($exception);
+        }
+    }
+
+    /**
+     * What the row shows before Lakeview answers.
+     *
+     * @return ?array<string, mixed>
+     */
+    public function getLastKnownVideo(): ?array
+    {
+        $videoId = $this->getVisibleVideoId();
+        $copy = $videoId === null ? null : app(VideoLibrary::class)->lastKnown($videoId);
+
+        return $copy === null ? null : self::describe($copy);
+    }
+
+    /**
+     * The form of a person who can only view can still be changed in the browser. Without
+     * this rule, that person could read the title of each Video in the library.
+     */
+    private function getVisibleVideoId(): ?string
+    {
+        $videoId = $this->getState();
+
+        return is_string($videoId) && ($this->canChange() || in_array($videoId, $this->getSavedVideoIds(), true))
+            ? $videoId
+            : null;
+    }
+
+    /** @return array{id: string, status: string, title: ?string, length: ?string, posterUrl: ?string, isFinal: bool} */
+    private static function describe(StatusCopy $copy): array
+    {
+        return [
+            'id' => $copy->video_id,
+            'status' => $copy->status,
+            'title' => $copy->title,
+            'length' => $copy->length(),
+            'posterUrl' => $copy->poster_url,
+            'isFinal' => $copy->isFinal(),
+        ];
+    }
+
+    /**
+     * For each call that changes something. Filament refuses a call for a hidden field, but
+     * not for a disabled one.
      *
      * @param  Closure(VideoLibrary, string): array<string, mixed>  $work
      * @return array<string, mixed>
@@ -134,12 +219,23 @@ class LakeviewVideo extends Field
                 ? self::unavailable($problem)
                 : ['ok' => false, 'reason' => $problem->reason];
         } catch (LakeviewException $exception) {
+            if (! self::canWorkLater($exception)) {
+                return self::brokenSetup($exception);
+            }
+
             report($exception);
 
-            return self::canWorkLater($exception)
-                ? ['ok' => false, 'reason' => UploadProblem::NOT_YET]
-                : self::unavailable($exception);
+            return ['ok' => false, 'reason' => UploadProblem::NOT_YET];
         }
+    }
+
+    /** @return array<string, mixed> */
+    private static function brokenSetup(LakeviewException $exception): array
+    {
+        $problem = BrokenSetup::from($exception);
+        report($problem);
+
+        return self::unavailable($problem);
     }
 
     /** @return array<string, mixed> */
@@ -194,7 +290,7 @@ class LakeviewVideo extends Field
                 ? null
                 : 'This video is no longer in Lakeview.';
         } catch (LakeviewException $exception) {
-            report($exception);
+            report(self::canWorkLater($exception) ? $exception : BrokenSetup::from($exception));
 
             return self::canWorkLater($exception)
                 ? "Lakeview didn't answer, so this video can't be saved yet. Try again in a moment."
@@ -239,7 +335,7 @@ class LakeviewVideo extends Field
         return $exception->retryable || $exception->kind === 'transport';
     }
 
-    private function canChange(): bool
+    public function canChange(): bool
     {
         $operation = $this->getContainer()->getOperation();
 

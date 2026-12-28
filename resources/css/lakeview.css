@@ -58,6 +58,20 @@
     object-fit: cover;
 }
 
+.lakeview-video-poster button {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+}
+
+.lakeview-video-poster button svg {
+    position: absolute;
+    color: #fff;
+    filter: drop-shadow(0 0 0.1875rem rgb(0 0 0 / 0.6));
+}
+
 .lakeview-video-poster svg {
     width: 1.5rem;
     height: 1.5rem;
@@ -130,6 +144,11 @@
     padding: 0 0.75rem 0.75rem;
 }
 
+.lakeview-video-cause {
+    color: var(--lakeview-muted);
+    overflow-wrap: anywhere;
+}
+
 .lakeview-video-under iframe {
     width: 100%;
     max-width: 40rem;
@@ -152,8 +171,14 @@
         height: 3.375rem;
     }
 
-    .lakeview-video-title {
+    /* There is room for five lines: a problem has a long title, the other states a long text. */
+    .lakeview-video-title.is-error,
+    .lakeview-video-line {
         -webkit-line-clamp: 3;
+    }
+
+    .is-error + .lakeview-video-line {
+        -webkit-line-clamp: 2;
     }
 
     .lakeview-video-buttons {

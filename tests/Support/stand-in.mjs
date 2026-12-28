@@ -24,6 +24,13 @@ const defaults = {
     // What storage does with a part, by its number:
     // { "2": { "drop": true, "delay": 500, "status": 503, "times": 1 } }. Without `times`, always.
     parts: {},
+    // Videos that are in Lakeview from the start, by ID, and the ones that an upload makes.
+    // Each one is a list: a check gets the next attributes of it, and then always the last.
+    // { "vid-1": [{ "status": "processing" }, { "status": "ready", "duration": 238 }] }.
+    videos: {},
+    newVideo: [{ status: 'processing' }],
+    // Lakeview refuses to tell the status of a Video: { "status": 401, "code": "unauthenticated" }.
+    refusesChecks: null,
 }
 
 let settings, sessions, videos, calls, parts
@@ -31,7 +38,12 @@ let settings, sessions, videos, calls, parts
 function restart(changes = {}) {
     settings = structuredClone({ ...defaults, ...changes })
     sessions = new Map()
-    videos = new Map()
+    videos = new Map(
+        Object.entries(settings.videos).map(([id, answers]) => [
+            id,
+            { id, title: 'Tying a bowline', answers },
+        ]),
+    )
     // Each call to Lakeview: `POST /uploads`.
     calls = []
     // Each part that reached storage, also those that it refused.
@@ -73,13 +85,27 @@ function sessionDocument(session, withParts = false) {
 function videoDocument(video) {
     const document = structuredClone(documents.video)
     document.data.id = video.id
-    Object.assign(document.data.attributes, video.attributes)
+    const attributes = video.answers.length > 1 ? video.answers.shift() : video.answers[0]
+    Object.assign(document.data.attributes, { title: video.title }, attributes)
+    if (document.data.attributes.status === 'ready') {
+        document.data.attributes.thumbnail_url = `${origin}/embed/${video.id}/poster?g=1`
+    }
     return document
 }
 
 const refusal = (status, code, detail = code) => [
     status,
-    { errors: [{ status: String(status), code, title: code, detail, meta: { retryable: false } }] },
+    {
+        errors: [
+            {
+                status: String(status),
+                code,
+                title: code,
+                detail,
+                meta: { retryable: status >= 500 },
+            },
+        ],
+    },
 ]
 
 const lakeview = {
@@ -123,12 +149,14 @@ const lakeview = {
         if (!allStored) return refusal(422, 'validation_failed')
 
         const title = session.fileName.replace(/\.[^.]+$/, '')
-        const video = { id: randomUUID(), attributes: { title, status: 'processing' } }
+        const video = { id: randomUUID(), title, answers: [...settings.newVideo] }
         videos.set(video.id, video)
         session.status = 'completed'
         session.videoId = video.id
 
-        return settings.losesFinalizeAnswer ? null : [201, videoDocument(video)]
+        return settings.losesFinalizeAnswer
+            ? null
+            : [201, videoDocument({ ...video, answers: [{ status: 'processing' }] })]
     },
 
     'POST /uploads/:id/cancel'({ session }) {
@@ -138,6 +166,11 @@ const lakeview = {
     },
 
     'GET /videos/:id'({ video }) {
+        if (settings.refusesChecks) {
+            const { status, code } = settings.refusesChecks
+            return refusal(status, code)
+        }
+        if (!video) return refusal(404, 'resource_not_found')
         return [200, videoDocument(video)]
     },
 }
@@ -152,7 +185,7 @@ function answerLakeview(request, response, path, body) {
     const session = resource === 'uploads' ? sessions.get(id) : undefined
     const video = resource === 'videos' ? videos.get(id) : undefined
     const handler = lakeview[`${request.method} ${route}`]
-    if (!handler || (id && !session && !video)) {
+    if (!handler || (resource === 'uploads' && id && !session)) {
         return send(response, ...refusal(404, 'resource_not_found'))
     }
 
@@ -228,6 +261,13 @@ const server = createServer(async (request, response) => {
         return response
             .writeHead(200, { 'Content-Type': 'text/html' })
             .end('<p>The Lakeview player</p>')
+    }
+    if (/^\/embed\/[^/]+\/poster$/.test(path)) {
+        return response
+            .writeHead(200, { 'Content-Type': 'image/svg+xml' })
+            .end(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9"><path fill="#38bdf8" d="M0 0h16v9H0z"/></svg>',
+            )
     }
     response.writeHead(404).end()
 })
