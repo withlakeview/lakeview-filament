@@ -4,12 +4,20 @@ const CHECK_EVERY = 5000
 const LONGEST_WAIT = 60000
 
 /** The Alpine component of the field: it connects the page and Livewire to the upload. */
-export default function lakeviewVideo({ state, video, canChange, playerUrl, uploadMarkPath }) {
+export default function lakeviewVideo({
+    state,
+    video,
+    canChange,
+    chooserId,
+    playerUrl,
+    uploadMarkPath,
+}) {
     // Not in the component: Alpine must not wrap these.
     let upload = null
     let form = null
     let timer = null
     let latestCheck = null
+    let latestList = null
     // How many checks in a row got no answer from the panel itself.
     let failures = 0
 
@@ -32,14 +40,18 @@ export default function lakeviewVideo({ state, video, canChange, playerUrl, uplo
         problem: {},
         isPlaying: false,
         isDraggedOver: false,
+        // The window with the Videos of Lakeview.
+        chooser: emptyChooser(),
 
         init() {
             form = this.$el.closest('form')
             this.video = video ?? { id: this.state }
             this.onVisible = () => this.needsCheck && this.check()
             document.addEventListener('visibilitychange', this.onVisible)
-            // `run` follows the Video of its own upload.
-            this.$watch('state', (id) => this.step === 'uploading' || this.follow(id))
+            // `run` and `choose` follow their own Video.
+            this.$watch('state', (id) => {
+                if (this.step !== 'uploading' && !this.chooser.isChoosing) this.follow(id)
+            })
             if (this.state) this.startChecks()
             // A cloned item of a Repeater brings the mark of the item that it came from.
             if (this.$wire.$get(uploadMarkPath)) this.markUpload(false)
@@ -96,7 +108,9 @@ export default function lakeviewVideo({ state, video, canChange, playerUrl, uplo
                 },
                 missing: {
                     title: 'This video is no longer in Lakeview.',
-                    advice: 'Upload another one, or remove it.',
+                    advice: chooserId
+                        ? 'Choose or upload another one, or remove it.'
+                        : 'Upload another one, or remove it.',
                 },
             }[this.row]
 
@@ -118,6 +132,11 @@ export default function lakeviewVideo({ state, video, canChange, playerUrl, uplo
             return !['empty', 'unavailable'].includes(this.row) && !this.step
         },
 
+        /** A refused file leaves an empty row empty. */
+        get canChoose() {
+            return this.row === 'empty' || (this.row === 'refused' && !this.state)
+        },
+
         get percent() {
             return this.file.size ? Math.floor((this.sent / this.file.size) * 100) : 0
         },
@@ -137,7 +156,7 @@ export default function lakeviewVideo({ state, video, canChange, playerUrl, uplo
             this.isPlaying = false
             this.problem = {}
             this.video = { id, ...known }
-            if (id) this.startChecks()
+            if (id && !known.isFinal) this.startChecks()
         },
 
         startChecks() {
@@ -159,7 +178,7 @@ export default function lakeviewVideo({ state, video, canChange, playerUrl, uplo
             const isCurrent = () => latestCheck === check && !document.hidden
             const check = (latestCheck = {})
 
-            const answer = await inTurn(() => isCurrent() && this.askForVideo())
+            const answer = await inTurn(() => isCurrent() && this.ask('checkVideo'))
             // A visible tab starts a new check.
             if (!isCurrent()) return
 
@@ -180,16 +199,16 @@ export default function lakeviewVideo({ state, video, canChange, playerUrl, uplo
         },
 
         /**
-         * Null without an answer. The call runs next to the other ones, so that a slow Lakeview
-         * does not hold Save. Its answer brings the state of the form as it was when the call
-         * started, and that must not replace a newer one.
+         * For the methods in `READS`. Null without an answer. The call runs next to the other
+         * ones, so that a slow Lakeview does not hold Save. Its answer brings the state of the
+         * form as it was when the call started, and that must not replace a newer one.
          */
-        async askForVideo() {
+        async ask(method, options = {}) {
             const page = this.$wire.__instance
             const stopWatching = this.$wire.$interceptMessage(
                 ({ message, cancel, onSend, onSuccess }) => {
-                    const isCheck = ({ params }) => params[1] === 'checkVideo'
-                    if (![...message.actions].every(isCheck)) return
+                    const isRead = ({ params }) => READS.includes(params[1])
+                    if (![...message.actions].every(isRead)) return
 
                     let snapshot
                     onSend(() => (snapshot = page.snapshotEncoded))
@@ -198,12 +217,70 @@ export default function lakeviewVideo({ state, video, canChange, playerUrl, uplo
             )
 
             try {
-                return await this.$callSchemaComponentMethod('checkVideo', {}, { async: true })
+                return await this.$callSchemaComponentMethod(method, options, { async: true })
             } catch {
                 return null
             } finally {
                 stopWatching()
             }
+        },
+
+        openChooser() {
+            this.chooser = emptyChooser()
+            this.$dispatch('open-modal', { id: chooserId })
+            this.loadVideos(1)
+        },
+
+        /** Page 1 replaces the list, and a later page goes under it. */
+        async loadVideos(page) {
+            const list = (latestList = {})
+            const { search } = this.chooser
+            Object.assign(this.chooser, { page, isLoading: true, problem: null })
+
+            const answer = await this.ask('listVideos', { search, page })
+            // The person searched for another text.
+            if (list !== latestList) return
+
+            const shown = page === 1 ? [] : this.chooser.videos
+            const isNew = ({ id }) => !shown.some((video) => video.id === id)
+            Object.assign(this.chooser, {
+                isLoading: false,
+                videos: [...shown, ...(answer?.videos ?? []).filter(isNew)],
+                hasMore: answer?.hasMore ?? false,
+                problem: answer?.ok ? null : { ...chooserProblemOf(answer), canTryAgain: true },
+            })
+        },
+
+        get chooserText() {
+            const { videos, isLoading, problem, search } = this.chooser
+            if (videos.length || isLoading || problem) return ''
+            return search.trim()
+                ? 'No video has this in its title.'
+                : 'No video in Lakeview is ready yet.'
+        },
+
+        async choose({ id }) {
+            Object.assign(this.chooser, { isChoosing: true, problem: null })
+            let answer = null
+            try {
+                answer = await this.$callSchemaComponentMethod('chooseVideo', { videoId: id })
+            } catch (error) {
+                console.error(error)
+            }
+            this.chooser.isChoosing = false
+
+            if (!answer?.ok) {
+                this.chooser.problem = chooserProblemOf(answer)
+                return
+            }
+            this.dropUpload()
+            this.follow(id, answer.video)
+            this.$dispatch('close-modal', { id: chooserId })
+        },
+
+        /** The save gave the Video a new title. */
+        rename({ id, title }) {
+            if (id === this.video.id) this.video.title = title
         },
 
         async remove() {
@@ -321,6 +398,20 @@ const ROWS = {
     missing: 'missing',
 }
 
+/** The methods of the field that change nothing in the form. */
+const READS = ['checkVideo', 'listVideos']
+
+const emptyChooser = () => ({
+    search: '',
+    videos: [],
+    page: 1,
+    hasMore: false,
+    isLoading: false,
+    isChoosing: false,
+    // `text` for the editor, `cause` for the developer.
+    problem: null,
+})
+
 const PROBLEMS = ['stopped', 'refused', 'unavailable', 'failed', 'rejected', 'archived', 'missing']
 
 let lastTurn = Promise.resolve()
@@ -350,6 +441,13 @@ function problemOf(error, file) {
             }
         default:
             return { title: "The upload didn't finish. Try it again.", line: file.name }
+    }
+}
+
+function chooserProblemOf(answer) {
+    return {
+        text: answer?.message ?? "Lakeview didn't answer. Try again in a moment.",
+        cause: answer?.cause,
     }
 }
 

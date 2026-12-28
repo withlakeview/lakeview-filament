@@ -26,11 +26,27 @@ class LessonResource extends Resource
     {
         return $schema->columns(1)->components([
             TextInput::make('title')->required(),
-            LakeviewVideo::make('video_id')->label('Video'),
+            LakeviewVideo::make('video_id')->label('Video')->titleFrom('title'),
             Repeater::make('clips')
-                ->schema([LakeviewVideo::make('video_id')->label('Video')])
+                ->schema([
+                    TextInput::make('title'),
+                    LakeviewVideo::make('video_id')->label('Video')->titleFrom('title'),
+                ])
+                ->cloneable()
+                ->reorderableWithButtons()
                 ->defaultItems(0)
                 ->addActionLabel('Add a clip'),
+            Repeater::make('chapters')
+                ->relationship()
+                ->schema([
+                    TextInput::make('title'),
+                    LakeviewVideo::make('video_id')->label('Video')->titleFrom('title'),
+                ])
+                ->orderColumn('position')
+                ->defaultItems(0)
+                ->addActionLabel('Add a chapter'),
+            TextInput::make('trailer_title'),
+            LakeviewVideo::make('trailer_id')->label('Trailer')->titleFrom('trailer_title'),
         ]);
     }
 

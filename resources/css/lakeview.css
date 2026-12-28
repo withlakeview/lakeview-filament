@@ -1,4 +1,5 @@
-.lakeview-video {
+.lakeview-video,
+.lakeview-video-chooser {
     --lakeview-text: var(--gray-950);
     --lakeview-muted: var(--gray-500);
     --lakeview-line: var(--gray-300);
@@ -7,16 +8,20 @@
     --lakeview-link: var(--primary-700);
     --lakeview-error: var(--danger-600);
 
-    container-type: inline-size;
-    border: 1px solid var(--lakeview-line);
-    border-radius: 0.75rem;
-    background: var(--lakeview-card);
     color: var(--lakeview-text);
     font-size: 0.875rem;
     line-height: 1.125rem;
 }
 
-.dark .lakeview-video {
+.lakeview-video {
+    container-type: inline-size;
+    border: 1px solid var(--lakeview-line);
+    border-radius: 0.75rem;
+    background: var(--lakeview-card);
+}
+
+.dark .lakeview-video,
+.dark .lakeview-video-chooser {
     --lakeview-text: #fff;
     --lakeview-muted: var(--gray-400);
     --lakeview-line: var(--gray-600);
@@ -155,6 +160,94 @@
     aspect-ratio: 16 / 9;
     border: 0;
     border-radius: 0.75rem;
+}
+
+/* The least height keeps the window from jumping while the list loads. */
+.lakeview-video-chooser {
+    display: grid;
+    align-content: start;
+    justify-items: center;
+    gap: 0.875rem;
+    min-height: 18rem;
+}
+
+.lakeview-video-chooser > .fi-input-wrp,
+.lakeview-video-cards,
+.lakeview-video-notice.is-problem {
+    width: 100%;
+}
+
+.lakeview-video-chooser .lakeview-video-spinner svg {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
+.lakeview-video-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: start;
+    gap: 0.875rem;
+}
+
+.lakeview-video-cards button {
+    text-align: start;
+}
+
+.lakeview-video-cards button:disabled {
+    opacity: 0.6;
+}
+
+.lakeview-video-cards .lakeview-video-title {
+    font-weight: 400;
+}
+
+.lakeview-video-card-poster {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    aspect-ratio: 16 / 9;
+    margin-bottom: 0.375rem;
+    border-radius: 0.5rem;
+    background: var(--lakeview-soft);
+    color: var(--gray-400);
+}
+
+.lakeview-video-card-poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.lakeview-video-card-poster svg {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
+.lakeview-video-cards button:is(:hover, :focus-visible) .lakeview-video-card-poster {
+    outline: 3px solid var(--primary-500);
+}
+
+.lakeview-video-notice {
+    padding: 0.75rem;
+    color: var(--lakeview-muted);
+    text-align: center;
+}
+
+/* A choice can fail far down in a long list, so the problem stays in view. */
+.lakeview-video-notice.is-problem {
+    position: sticky;
+    bottom: 0;
+    display: grid;
+    justify-items: center;
+    gap: 0.625rem;
+    background: var(--lakeview-card);
+    color: var(--lakeview-text);
+}
+
+@media (max-width: 40rem) {
+    .lakeview-video-cards {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
 }
 
 /* The width of the field counts, not the one of the window: a field can be in a narrow column. */

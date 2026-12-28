@@ -104,7 +104,7 @@ it('opens Save again when an item of a Repeater is removed during its upload', f
     $page->script("document.querySelector('.fi-fo-repeater-item-header-end-actions button').click()");
     $page->assertDontSee('Uploading, ')->press('Save changes')->assertSee('Saved');
 
-    expect($lesson->refresh()->clips)->toBe([['video_id' => null]]);
+    expect(array_column($lesson->refresh()->clips, 'video_id'))->toBe([null]);
 });
 
 it('keeps the Attached Video when the upload of another one is cancelled', function () {

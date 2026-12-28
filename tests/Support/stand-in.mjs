@@ -31,6 +31,9 @@ const defaults = {
     newVideo: [{ status: 'processing' }],
     // Lakeview refuses to tell the status of a Video: { "status": 401, "code": "unauthenticated" }.
     refusesChecks: null,
+    // Lakeview refuses the list of Videos, in the same way.
+    refusesLists: null,
+    videosPerPage: 25,
 }
 
 let settings, sessions, videos, calls, parts
@@ -82,15 +85,18 @@ function sessionDocument(session, withParts = false) {
     return document
 }
 
-function videoDocument(video) {
+function videoDocument(video, attributes = nextAnswer(video)) {
     const document = structuredClone(documents.video)
     document.data.id = video.id
-    const attributes = video.answers.length > 1 ? video.answers.shift() : video.answers[0]
     Object.assign(document.data.attributes, { title: video.title }, attributes)
     if (document.data.attributes.status === 'ready') {
         document.data.attributes.thumbnail_url = `${origin}/embed/${video.id}/poster?g=1`
     }
     return document
+}
+
+function nextAnswer({ answers }) {
+    return answers.length > 1 ? answers.shift() : answers[0]
 }
 
 const refusal = (status, code, detail = code) => [
@@ -165,6 +171,34 @@ const lakeview = {
         return [200, sessionDocument(session)]
     },
 
+    // The settings name the newest Video first.
+    'GET /videos'({ query }) {
+        if (settings.refusesLists) {
+            const { status, code } = settings.refusesLists
+            return refusal(status, code)
+        }
+        const search = (query.get('filter[search]') ?? '').toLowerCase()
+        const page = Number(query.get('page') ?? 1)
+        const found = [...videos.values()]
+            .map((video) => videoDocument(video, video.answers[0]).data)
+            .filter(({ attributes }) => attributes.status === query.get('filter[status]'))
+            .filter(({ attributes }) => attributes.title.toLowerCase().includes(search))
+        const size = settings.videosPerPage
+        const lastPage = Math.max(1, Math.ceil(found.length / size))
+        return [
+            200,
+            {
+                data: found.slice((page - 1) * size, page * size),
+                meta: { last_page: lastPage, total: found.length },
+            },
+        ]
+    },
+
+    'PUT /videos/:id'({ video, body }) {
+        for (const answer of video.answers) Object.assign(answer, body)
+        return [200, videoDocument(video, video.answers[0])]
+    },
+
     'GET /videos/:id'({ video }) {
         if (settings.refusesChecks) {
             const { status, code } = settings.refusesChecks
@@ -175,7 +209,7 @@ const lakeview = {
     },
 }
 
-function answerLakeview(request, response, path, body) {
+function answerLakeview(request, response, path, query, body) {
     const [, resource, id, action] = path.split('/')
     const route = [`/${resource}`, id && ':id', action].filter(Boolean).join('/')
     calls.push(`${request.method} ${route}`)
@@ -189,7 +223,7 @@ function answerLakeview(request, response, path, body) {
         return send(response, ...refusal(404, 'resource_not_found'))
     }
 
-    const answer = handler({ session, video, body: body.length ? JSON.parse(body) : {} })
+    const answer = handler({ session, video, query, body: body.length ? JSON.parse(body) : {} })
     if (answer === null) return response.destroy()
     send(response, ...answer)
 }
@@ -247,7 +281,7 @@ const server = createServer(async (request, response) => {
         return
     }
     const body = Buffer.concat(chunks)
-    const path = request.url.split('?')[0]
+    const [path, query] = request.url.split('?')
 
     if (path === '/_stand-in') {
         if (request.method === 'POST') restart(JSON.parse(body))
@@ -255,7 +289,8 @@ const server = createServer(async (request, response) => {
     }
     if (path.startsWith('/storage/')) return answerStorage(request, response, path, body)
     if (path.startsWith('/api/v1/')) {
-        return answerLakeview(request, response, path.slice('/api/v1'.length), body)
+        const route = path.slice('/api/v1'.length)
+        return answerLakeview(request, response, route, new URLSearchParams(query), body)
     }
     if (/^\/embed\/[^/]+$/.test(path)) {
         return response

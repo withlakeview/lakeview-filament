@@ -13,6 +13,7 @@ use Lakeview\Sdk\Requests\Uploads\FinalizeRequest;
 use Lakeview\Sdk\Requests\Uploads\GetRequest as GetSessionRequest;
 use Lakeview\Sdk\Requests\Uploads\ResumeSessionRequest;
 use Lakeview\Sdk\Requests\Videos\GetRequest;
+use Lakeview\Sdk\Requests\Videos\UpdateRequest;
 use Livewire\Livewire;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Laravel\Facades\Saloon;
@@ -29,6 +30,7 @@ it('turns a file into an Attached Video', function () {
         ResumeSessionRequest::class => Lakeview::sessionWithParts(total: 2, stored: [1, 2]),
         FinalizeRequest::class => Lakeview::video('vid-1', status: 201),
         GetRequest::class => Lakeview::video('vid-1'),
+        UpdateRequest::class => Lakeview::video('vid-1'),
     ]);
 
     $page = Livewire::test(EditLesson::class, ['record' => $lesson->getKey()]);
@@ -346,5 +348,5 @@ it('does not save while an upload runs in an item of a Repeater', function () {
     $page->set("data.clips.{$second}.video_id_is_uploading", true)->call('save')->assertHasFormErrors(["clips.{$second}.video_id"]);
     $page->set("data.clips.{$second}.video_id_is_uploading", false)->call('save')->assertHasNoFormErrors();
 
-    expect($lesson->refresh()->clips)->toBe([['video_id' => 'vid-1'], ['video_id' => null]]);
+    expect($lesson->refresh()->clips)->toEqual([['title' => null, 'video_id' => 'vid-1'], ['title' => null, 'video_id' => null]]);
 });

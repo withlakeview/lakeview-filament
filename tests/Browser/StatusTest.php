@@ -123,12 +123,14 @@ it('keeps the old Video until the new one is there', function () {
         })
     JS);
 
-    $page->press('Replace')->assertSee('Uploading, ')->press('Cancel')->assertSee('Tying a bowline')->assertSee('3:58, play');
+    replaceWith($page, 'Upload a file');
+    $page->assertSee('Uploading, ')->press('Cancel')->assertSee('Tying a bowline')->assertSee('3:58, play');
     // The row does not wait for the answer of Lakeview.
     $page->wait(1);
     expect($this->standIn->calls())->toContain('POST /uploads/:id/cancel');
 
-    $page->press('Replace')->assertSee(PREPARING)->assertDontSee('Tying a bowline')->press('Save changes')->assertSee('Saved');
+    replaceWith($page, 'Upload a file');
+    $page->assertSee(PREPARING)->assertDontSee('Tying a bowline')->press('Save changes')->assertSee('Saved');
 
     expect($lesson->refresh()->video_id)->toBe(array_last($this->standIn->videoIds()))->not->toBe('vid-1');
 });

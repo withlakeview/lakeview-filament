@@ -70,6 +70,12 @@ function dropFile(AwaitableWebpage $page, string $name, int $size, string $field
     JS);
 }
 
+/** Uses the menu of the Replace button. */
+function replaceWith(AwaitableWebpage $page, string $choice): void
+{
+    $page->press('Replace')->click(".fi-dropdown-panel:visible .fi-dropdown-list-item:has-text('{$choice}')");
+}
+
 /** Makes the waits between two tries short. */
 function shortenWaits(AwaitableWebpage $page): void
 {

@@ -9,8 +9,11 @@ use Filament\Facades\Filament;
 use Filament\Forms\Components\Field;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Support\Components\Attributes\Exposed;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Lakeview\Filament\Library\BrokenSetup;
 use Lakeview\Filament\Library\StatusCopy;
@@ -26,6 +29,10 @@ class LakeviewVideo extends Field
 
     protected string $view = 'lakeview-filament::video-field';
 
+    protected bool|Closure $hasChooser = true;
+
+    protected ?string $titleField = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -37,6 +44,32 @@ class LakeviewVideo extends Field
                 $fail($error);
             }
         });
+
+        $this->saveRelationshipsUsing(static fn (LakeviewVideo $component) => $component->giveTitleToUpload());
+    }
+
+    /** With `false`, an editor can only upload, and cannot choose a Video that is in Lakeview. */
+    public function chooser(bool|Closure $condition = true): static
+    {
+        $this->hasChooser = $condition;
+
+        return $this;
+    }
+
+    public function hasChooser(): bool
+    {
+        return (bool) $this->evaluate($this->hasChooser);
+    }
+
+    /**
+     * The first save after an upload gives the Video the value of this form field as its title.
+     * The name is relative to the video field: in an item of a Repeater, it is a field of that item.
+     */
+    public function titleFrom(?string $field): static
+    {
+        $this->titleField = $field;
+
+        return $this;
     }
 
     /**
@@ -103,10 +136,130 @@ class LakeviewVideo extends Field
     {
         return $this->answer(function (VideoLibrary $library, string $owner) use ($reference): array {
             $videoId = $library->finishUpload(is_string($reference) ? $reference : '', $owner);
-            $this->state($videoId);
-            $this->callAfterStateUpdated();
+            $this->attach($videoId);
+            $this->markAsNew($videoId);
 
             return ['videoId' => $videoId];
+        });
+    }
+
+    /**
+     * One page of the Videos that the chooser shows.
+     *
+     * @return array<string, mixed>
+     */
+    #[Exposed]
+    #[Renderless]
+    public function listVideos(mixed $search = null, mixed $page = null): array
+    {
+        return $this->answerChooser(static function (VideoLibrary $library) use ($search, $page): array {
+            $search = is_string($search) ? Str::substr(trim($search), 0, 255) : '';
+            $list = $library->listReady($search, is_int($page) ? max($page, 1) : 1);
+
+            return ['videos' => array_map(self::describe(...), $list['videos']), 'hasMore' => $list['hasMore']];
+        });
+    }
+
+    /** @return array<string, mixed> */
+    #[Exposed]
+    public function chooseVideo(mixed $videoId = null): array
+    {
+        return $this->answerChooser(function (VideoLibrary $library) use ($videoId): array {
+            // The list in the window can be old, or changed in the browser.
+            $copy = $library->check(is_string($videoId) ? $videoId : '');
+
+            if ($copy->status !== 'ready') {
+                throw UploadProblem::notAccepted("This video isn't ready any more. Choose another one.");
+            }
+
+            $this->attach($copy->video_id);
+
+            return ['video' => self::describe($copy)];
+        });
+    }
+
+    /**
+     * @param  Closure(VideoLibrary, string): array<string, mixed>  $work
+     * @return array<string, mixed>
+     */
+    private function answerChooser(Closure $work): array
+    {
+        return $this->answer(function (VideoLibrary $library, string $owner) use ($work): array {
+            if (! $this->hasChooser()) {
+                throw UploadProblem::refused('This field has no chooser.');
+            }
+
+            return $work($library, $owner);
+        });
+    }
+
+    private function attach(?string $videoId): void
+    {
+        $this->markAsNew(null);
+        $this->state($videoId);
+        $this->callAfterStateUpdated();
+    }
+
+    /**
+     * Only a Video that was uploaded in this form gets a new title. The mark stays in the form
+     * until the first save. It is sealed, because the browser could change it. It names the
+     * field, because a cloned item of a Repeater brings the mark of the item that it came from.
+     */
+    private function markAsNew(?string $videoId): void
+    {
+        $page = $this->getLivewire();
+        $path = $this->getNewUploadPath();
+
+        if ($videoId === null) {
+            data_forget($page, $path);
+        } elseif (str_contains($path, '.')) {
+            // Without a parent, the path is a property of the page, and the page does not have it.
+            data_set($page, $path, Crypt::encryptString("{$this->getStatePath()} {$videoId}"));
+        }
+    }
+
+    private function isMarkedAsNew(string $videoId): bool
+    {
+        $mark = data_get($this->getLivewire(), $this->getNewUploadPath());
+
+        try {
+            return is_string($mark) && Crypt::decryptString($mark) === "{$this->getStatePath()} {$videoId}";
+        } catch (DecryptException) {
+            return false;
+        }
+    }
+
+    private function getNewUploadPath(): string
+    {
+        return "{$this->getStatePath()}_new_upload";
+    }
+
+    /** Filament calls this at each save, after the rules. */
+    private function giveTitleToUpload(): void
+    {
+        $videoId = $this->getState();
+
+        if (! is_string($videoId) || ! $this->isMarkedAsNew($videoId)) {
+            return;
+        }
+
+        $title = $this->titleField === null ? null : $this->makeGetUtility()($this->titleField);
+        $title = is_scalar($title) ? Str::substr(trim((string) $title), 0, 255) : '';
+
+        // A save that is rolled back must not count as the first one.
+        DB::afterCommit(function () use ($videoId, $title): void {
+            $this->markAsNew(null);
+
+            if ($title === '') {
+                return;
+            }
+
+            try {
+                app(VideoLibrary::class)->rename($videoId, $title);
+                $this->getLivewire()->dispatch('lakeview-video-renamed', id: $videoId, title: $title);
+            } catch (LakeviewException $exception) {
+                report(self::canWorkLater($exception) ? $exception : BrokenSetup::from($exception));
+            }
         });
     }
 
@@ -120,8 +273,7 @@ class LakeviewVideo extends Field
     public function removeVideo(): array
     {
         return $this->answer(function (): array {
-            $this->state(null);
-            $this->callAfterStateUpdated();
+            $this->attach(null);
 
             return [];
         });
@@ -263,8 +415,8 @@ class LakeviewVideo extends Field
     {
         parent::dehydrateState($state, $isDehydrated);
 
-        // A Repeater that stores its items as JSON would save the mark in the record.
-        Arr::forget($state, $this->getUploadMarkPath());
+        // A Repeater that stores its items as JSON would save the marks in the record.
+        Arr::forget($state, [$this->getUploadMarkPath(), $this->getNewUploadPath()]);
     }
 
     /** @return array<mixed> */

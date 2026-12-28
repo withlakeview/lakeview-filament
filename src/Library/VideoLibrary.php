@@ -15,7 +15,10 @@ use Lakeview\Sdk\Lakeview;
 use Lakeview\Sdk\LakeviewConnector;
 use Lakeview\Sdk\LakeviewException;
 use Lakeview\Sdk\Requests\Videos\GetRequest;
+use Lakeview\Sdk\Requests\Videos\ListRequest;
+use Lakeview\Sdk\Requests\Videos\UpdateRequest;
 use Saloon\Http\PendingRequest;
+use Saloon\Http\Response;
 
 /**
  * Every call to Lakeview, and the rules for them. It does not know Filament, so that a
@@ -162,6 +165,35 @@ final readonly class VideoLibrary
     }
 
     /**
+     * One page of the Videos that are ready, newest first. `$search` is a part of a title.
+     * These copies are not stored, because no record points to most of these Videos.
+     *
+     * @return array{videos: list<StatusCopy>, hasMore: bool}
+     *
+     * @throws LakeviewException
+     */
+    public function listReady(string $search, int $page): array
+    {
+        $request = new ListRequest(search: $search === '' ? null : $search, status: 'ready');
+        $request->query()->add('page', $page);
+
+        // The SDK gives only the Videos of the answer, not the number of pages.
+        $lastPage = 1;
+        $connector = $this->impatientConnector();
+        $connector->middleware()->onResponse(static function (Response $response) use (&$lastPage): void {
+            $lastPage = (int) $response->json('meta.last_page', 1);
+        });
+
+        return [
+            'videos' => array_map(
+                fn (VideoData $video): StatusCopy => new StatusCopy(['video_id' => $video->id, ...$this->valuesOf($video)]),
+                $connector->ask($request),
+            ),
+            'hasMore' => $page < $lastPage,
+        ];
+    }
+
+    /**
      * True when the Video is in Lakeview. A person waits for this answer to save, so it tries again.
      *
      * @throws LakeviewException When Lakeview gives no clear answer.
@@ -179,13 +211,26 @@ final readonly class VideoLibrary
      */
     public function check(string $videoId): StatusCopy
     {
-        $connector = $this->lakeview->connector();
-        $connector->tries = 1;
-        $connector->middleware()->onRequest(static function (PendingRequest $request): void {
-            $request->config()->merge(['connect_timeout' => 2, 'timeout' => 4]);
-        });
+        return $this->read($videoId, $this->impatientConnector());
+    }
 
-        return $this->read($videoId, $connector);
+    /**
+     * A person waits for the save, so this tries once and does not wait long.
+     *
+     * @throws LakeviewException
+     */
+    public function rename(string $videoId, string $title): void
+    {
+        $connector = $this->impatientConnector();
+        $video = $connector->ask(new GetRequest($videoId));
+
+        // Lakeview replaces all of these, and empties the ones that are not in the call.
+        $this->copyStatus($connector->ask(new UpdateRequest($videoId, [
+            'title' => $title,
+            'tags' => $video->tags,
+            'description' => $video->description,
+            'orientation' => $video->orientation,
+        ])));
     }
 
     /** The Status Copy, without a call to Lakeview. */
@@ -198,6 +243,18 @@ final readonly class VideoLibrary
 
             return null;
         }
+    }
+
+    /** Tries once and does not wait long. */
+    private function impatientConnector(): LakeviewConnector
+    {
+        $connector = $this->lakeview->connector();
+        $connector->tries = 1;
+        $connector->middleware()->onRequest(static function (PendingRequest $request): void {
+            $request->config()->merge(['connect_timeout' => 2, 'timeout' => 4]);
+        });
+
+        return $connector;
     }
 
     private function read(string $videoId, LakeviewConnector $connector): StatusCopy
@@ -219,15 +276,21 @@ final readonly class VideoLibrary
 
     private function copyStatus(VideoData $video): StatusCopy
     {
+        return $this->write($video->id, $this->valuesOf($video));
+    }
+
+    /** @return array<string, mixed> */
+    private function valuesOf(VideoData $video): array
+    {
         $playerUrl = rtrim((string) config('lakeview-filament.player_url'), '/');
 
-        return $this->write($video->id, [
+        return [
             'status' => $video->status,
             'title' => $video->title,
             'duration' => $video->duration,
             // The address in the answer can stop working. This one lasts.
             'poster_url' => $video->thumbnailUrl === null ? null : "{$playerUrl}/embed/{$video->id}/poster",
-        ]);
+        ];
     }
 
     /**

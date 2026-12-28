@@ -1,5 +1,6 @@
 @php
     $isEditable = $canChange();
+    $chooserId = $isEditable && $hasChooser() ? "{$getLivewireKey()}.lakeview-chooser" : null;
 @endphp
 
 <x-dynamic-component :component="$getFieldWrapperView()" :field="$field">
@@ -10,9 +11,11 @@
                     state: $wire.$entangle(@js($getStatePath())),
                     video: @js($getLastKnownVideo()),
                     canChange: @js($isEditable),
+                    chooserId: @js($chooserId),
                     playerUrl: @js(rtrim((string) config('lakeview-filament.player_url'), '/')),
                     uploadMarkPath: @js($getUploadMarkPath()),
                 })"
+        x-on:lakeview-video-renamed.window="rename($event.detail)"
         wire:ignore
         wire:key="{{ $getLivewireKey() }}.lakeview-video.{{ $isEditable ? 'enabled' : 'disabled' }}"
         @if ($isEditable)
@@ -92,6 +95,18 @@
                         Upload
                     </x-filament::button>
 
+                    @if ($chooserId)
+                        <x-filament::button
+                            size="sm"
+                            color="gray"
+                            wire:target="none"
+                            x-show="canChoose"
+                            x-on:click="openChooser()"
+                        >
+                            Choose from Lakeview
+                        </x-filament::button>
+                    @endif
+
                     <x-filament::button size="sm" x-show="row === 'stopped'" x-on:click="run()">
                         Try again
                     </x-filament::button>
@@ -108,15 +123,34 @@
                         Cancel
                     </x-filament::button>
 
-                    <x-filament::button
-                        size="sm"
-                        color="gray"
-                        wire:target="none"
-                        x-show="canReplace"
-                        x-on:click="$refs.file.click()"
-                    >
-                        Replace
-                    </x-filament::button>
+                    @if ($chooserId)
+                        <x-filament::dropdown teleport placement="bottom-end" x-show="canReplace">
+                            <x-slot name="trigger">
+                                <x-filament::button size="sm" color="gray" wire:target="none">
+                                    Replace
+                                </x-filament::button>
+                            </x-slot>
+
+                            <x-filament::dropdown.list>
+                                <x-filament::dropdown.list.item x-on:click="close(); $refs.file.click()">
+                                    Upload a file
+                                </x-filament::dropdown.list.item>
+                                <x-filament::dropdown.list.item x-on:click="close(); openChooser()">
+                                    Choose from Lakeview
+                                </x-filament::dropdown.list.item>
+                            </x-filament::dropdown.list>
+                        </x-filament::dropdown>
+                    @else
+                        <x-filament::button
+                            size="sm"
+                            color="gray"
+                            wire:target="none"
+                            x-show="canReplace"
+                            x-on:click="$refs.file.click()"
+                        >
+                            Replace
+                        </x-filament::button>
+                    @endif
 
                     <x-filament::button
                         size="sm"
@@ -145,5 +179,74 @@
                 ></iframe>
             </div>
         </template>
+
+        @if ($chooserId)
+            {{-- In the body, so that Enter in the search does not save the form. --}}
+            <x-filament::modal :id="$chooserId" teleport="body" width="3xl" heading="Choose from Lakeview">
+                <div class="lakeview-video-chooser">
+                    <x-filament::input.wrapper>
+                        <x-filament::input
+                            type="search"
+                            placeholder="Search titles"
+                            aria-label="Search titles"
+                            maxlength="255"
+                            x-model="chooser.search"
+                            x-on:input.debounce.300ms="loadVideos(1)"
+                        />
+                    </x-filament::input.wrapper>
+
+                    <div
+                        class="lakeview-video-cards"
+                        x-show="chooser.videos.length"
+                        x-bind:aria-busy="chooser.isLoading"
+                    >
+                        <template x-for="choice in chooser.videos" x-bind:key="choice.id">
+                            <button type="button" x-bind:disabled="chooser.isChoosing" x-on:click="choose(choice)">
+                                <span class="lakeview-video-card-poster">
+                                    <template x-if="choice.posterUrl">
+                                        <img x-bind:src="choice.posterUrl" alt="" loading="lazy" />
+                                    </template>
+                                    <template x-if="! choice.posterUrl">
+                                        <x-filament::icon icon="heroicon-o-film" />
+                                    </template>
+                                </span>
+                                <span class="lakeview-video-title" x-text="choice.title"></span>
+                                <span class="lakeview-video-line" x-text="choice.length"></span>
+                            </button>
+                        </template>
+                    </div>
+
+                    <div class="lakeview-video-spinner" x-show="chooser.isLoading">
+                        <x-filament::loading-indicator />
+                    </div>
+
+                    <div class="lakeview-video-notice" role="status" x-show="chooserText" x-text="chooserText"></div>
+
+                    <div class="lakeview-video-notice is-problem" role="alert" x-show="chooser.problem">
+                        <div x-text="chooser.problem?.text"></div>
+                        <div class="lakeview-video-cause" x-show="chooser.problem?.cause" x-text="chooser.problem?.cause"></div>
+                        <x-filament::button
+                            size="sm"
+                            color="gray"
+                            wire:target="none"
+                            x-show="chooser.problem?.canTryAgain"
+                            x-on:click="loadVideos(chooser.page)"
+                        >
+                            Try again
+                        </x-filament::button>
+                    </div>
+
+                    <x-filament::button
+                        size="sm"
+                        color="gray"
+                        wire:target="none"
+                        x-show="chooser.hasMore && ! chooser.isLoading"
+                        x-on:click="loadVideos(chooser.page + 1)"
+                    >
+                        Show more
+                    </x-filament::button>
+                </div>
+            </x-filament::modal>
+        @endif
     </div>
 </x-dynamic-component>

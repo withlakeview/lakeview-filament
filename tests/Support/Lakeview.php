@@ -37,6 +37,18 @@ final class Lakeview
         return self::document('video', $id, $attributes, $status);
     }
 
+    /**
+     * One page of the list of Videos.
+     *
+     * @param  array<string, array<string, mixed>>  $videos  The attributes of each Video, by ID.
+     */
+    public static function videos(array $videos, int $lastPage = 1): MockResponse
+    {
+        $data = array_map(fn (string $id, array $attributes): array => self::documentOf('video', $id, $attributes)['data'], array_keys($videos), $videos);
+
+        return MockResponse::make(['data' => $data, 'meta' => ['last_page' => $lastPage, 'total' => count($videos)]]);
+    }
+
     public static function error(int $status, string $code, ?string $detail = null): MockResponse
     {
         return MockResponse::make(['errors' => [[
@@ -51,10 +63,19 @@ final class Lakeview
     /** @param  array<string, mixed>  $attributes */
     private static function document(string $name, string $id, array $attributes, int $status): MockResponse
     {
+        return MockResponse::make(self::documentOf($name, $id, $attributes), $status);
+    }
+
+    /**
+     * @param  array<string, mixed>  $attributes
+     * @return array<string, mixed>
+     */
+    private static function documentOf(string $name, string $id, array $attributes): array
+    {
         $document = json_decode((string) file_get_contents(__DIR__.'/documents.json'), true, flags: JSON_THROW_ON_ERROR)[$name];
         $document['data']['id'] = $id;
         $document['data']['attributes'] = [...$document['data']['attributes'], ...$attributes];
 
-        return MockResponse::make($document, $status);
+        return $document;
     }
 }
