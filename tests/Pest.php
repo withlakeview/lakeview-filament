@@ -53,8 +53,8 @@ function openLesson(Lesson $lesson): AwaitableWebpage
     return visit("/admin/lessons/{$lesson->getKey()}/edit")->assertPresent('[id="form.video_id"]');
 }
 
-/** Drops a file on the video field, as a person does from a folder. */
-function dropFile(AwaitableWebpage $page, string $name, int $size, string $fieldId = 'form.video_id'): void
+/** Drops a file on the video field, as a person does from a folder. `$lastChanged` is in milliseconds. */
+function dropFile(AwaitableWebpage $page, string $name, int $size, string $fieldId = 'form.video_id', int $lastChanged = 1_700_000_000_000): void
 {
     $page->script(<<<JS
         (async () => {
@@ -64,7 +64,7 @@ function dropFile(AwaitableWebpage $page, string $name, int $size, string $field
                 await new Promise((resolve) => setTimeout(resolve, 50))
             }
             const dataTransfer = new DataTransfer()
-            dataTransfer.items.add(new File(['a'.repeat({$size})], '{$name}'))
+            dataTransfer.items.add(new File(['a'.repeat({$size})], '{$name}', { lastModified: {$lastChanged} }))
             field.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
         })()
     JS);

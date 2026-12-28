@@ -14,6 +14,7 @@
                     chooserId: @js($chooserId),
                     playerUrl: @js(rtrim((string) config('lakeview-filament.player_url'), '/')),
                     uploadMarkPath: @js($getUploadMarkPath()),
+                    uploadKey: @js($getUnfinishedUploadKey()),
                 })"
         x-on:lakeview-video-renamed.window="rename($event.detail)"
         wire:ignore
@@ -112,6 +113,25 @@
                     </x-filament::button>
 
                     {{-- Filament turns its buttons off during each Livewire call. The target "none" is no call, so these buttons always work. --}}
+                    <x-filament::button
+                        size="sm"
+                        wire:target="none"
+                        x-show="isUnfinished"
+                        x-on:click="$refs.file.click()"
+                    >
+                        Resume
+                    </x-filament::button>
+
+                    <x-filament::button
+                        size="sm"
+                        color="gray"
+                        wire:target="none"
+                        x-show="isUnfinished"
+                        x-on:click="cancel()"
+                    >
+                        Discard
+                    </x-filament::button>
+
                     <x-filament::button
                         size="sm"
                         color="gray"

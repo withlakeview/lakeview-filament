@@ -242,7 +242,8 @@ it('keeps its height in each state', function (int $width) {
         $heights[$id] = rowHeight($page);
     }
 
-    $page = openLesson(Lesson::factory()->create())->resize($width, 800)->assertSee('No video yet');
+    $lesson = Lesson::factory()->create();
+    $page = openLesson($lesson)->resize($width, 800)->assertSee('No video yet');
     $heights['empty'] = rowHeight($page);
     dropFile($page, 'notes.pdf', 10);
     $page->assertSee('Choose another file.');
@@ -254,7 +255,13 @@ it('keeps its height in each state', function (int $width) {
     $heights['uploading'] = rowHeight($page);
     $page->assertSee(NOT_FINISHED);
     $heights['stopped'] = rowHeight($page);
-    $page->press('Try again')->assertSee(PREPARING);
+    $page->navigate("/admin/lessons/{$lesson->getKey()}/edit")->assertSee('Unfinished upload');
+    $heights['unfinished'] = rowHeight($page);
+    dropFile($page, 'another.mp4', 10);
+    $page->assertSee("This isn't the file");
+    $heights['mismatched'] = rowHeight($page);
+    dropFile($page, str_repeat('a very long file name ', 10).'.mp4', 10);
+    $page->assertSee(PREPARING);
     $heights['preparing'] = rowHeight($page);
 
     $this->standIn(['refusesUploads' => ['status' => 401, 'code' => 'unauthenticated']]);

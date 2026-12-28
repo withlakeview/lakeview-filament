@@ -1,3 +1,4 @@
+import { forgetUpload, keepUpload, keptUpload } from './kept-uploads.js'
 import { Upload } from './upload.js'
 
 const CHECK_EVERY = 5000
@@ -11,9 +12,14 @@ export default function lakeviewVideo({
     chooserId,
     playerUrl,
     uploadMarkPath,
+    uploadKey,
 }) {
     // Not in the component: Alpine must not wrap these.
     let upload = null
+    // The Unfinished Upload that the row offers: `reference` and `file`.
+    let unfinished = null
+    // The upload in this page continues an Unfinished Upload.
+    let isResumed = false
     let form = null
     let timer = null
     let latestCheck = null
@@ -27,8 +33,9 @@ export default function lakeviewVideo({
         // What is known of the Attached Video: `id`, and after an answer also `status`,
         // `title`, `length`, `posterUrl` and `isFinal`.
         video: { id: null },
-        // The step of an upload in this page: null, `uploading`, `stopped`, `refused` or
-        // `unavailable`. During it, the Attached Video stays what it was.
+        // The step of an upload: null, `uploading`, `stopped`, `refused` or `unavailable`, and for
+        // an Unfinished Upload `unfinished`, or `mismatched` after a different file. During it,
+        // the Attached Video stays what it was.
         step: null,
         // Lakeview gave no answer to the last check.
         isSilent: false,
@@ -55,6 +62,7 @@ export default function lakeviewVideo({
             if (this.state) this.startChecks()
             // A cloned item of a Repeater brings the mark of the item that it came from.
             if (this.$wire.$get(uploadMarkPath)) this.markUpload(false)
+            this.offerUnfinished()
         },
 
         destroy() {
@@ -83,6 +91,14 @@ export default function lakeviewVideo({
                 stopped: this.problem,
                 refused: this.problem,
                 unavailable: this.problem,
+                unfinished: {
+                    title: 'Unfinished upload',
+                    line: `Resume with the same file: ${this.file.name}`,
+                },
+                mismatched: {
+                    title: "This isn't the file that you started with.",
+                    line: `Resume with the original file: ${this.file.name}`,
+                },
                 unknown: {
                     title: this.video.title ?? 'Video',
                     line: this.isSilent
@@ -125,7 +141,12 @@ export default function lakeviewVideo({
         /** A stopped upload, or one that never started, must give the row back to the old Video. */
         get canCancel() {
             if (['uploading', 'stopped'].includes(this.step)) return true
+            if (this.isUnfinished) return false
             return Boolean(this.step && this.state)
+        },
+
+        get isUnfinished() {
+            return ['unfinished', 'mismatched'].includes(this.step)
         },
 
         get canReplace() {
@@ -295,18 +316,53 @@ export default function lakeviewVideo({
             if (!answer?.ok) console.error('The panel refused to remove the video.', answer)
         },
 
+        /** Shows the upload that an earlier visit to this form did not complete. */
+        async offerUnfinished() {
+            const reference = keptUpload(uploadKey)
+            if (!reference) return
+
+            const answer = await this.ask('findUnfinishedUpload', { reference })
+            // The person started something else before the answer came.
+            if (keptUpload(uploadKey) !== reference || this.step) return
+
+            if (answer?.ok) {
+                unfinished = { reference, file: answer.file }
+                this.file = answer.file
+                this.step = 'unfinished'
+            } else if (answer?.reason === 'ended') {
+                forgetUpload(uploadKey)
+                this.step = 'refused'
+                this.problem = TOO_OLD
+            } else {
+                return
+            }
+            this.stopChecks()
+            this.isPlaying = false
+        },
+
+        /** Starts an upload with this file, or resumes the Unfinished Upload with it. */
         async send(file) {
             this.isDraggedOver = false
             if (!file || this.step === 'uploading') return
+            if (unfinished && !isSameFile(file, unfinished.file)) {
+                this.step = 'mismatched'
+                return
+            }
 
-            this.dropUpload()
+            const reference = unfinished?.reference
+            if (!reference) this.dropUpload()
+            unfinished = null
+            isResumed = Boolean(reference)
             this.file = { name: file.name, size: file.size }
             this.sent = 0
-            upload = new Upload(file, {
+            const current = new Upload(file, {
                 server: this.server(),
+                reference,
+                onStarted: (started) => current === upload && keepUpload(uploadKey, started),
                 onProgress: (sent) => (this.sent = sent),
                 onFinishing: () => (this.isFinishing = true),
             })
+            upload = current
             await this.run()
         },
 
@@ -324,18 +380,21 @@ export default function lakeviewVideo({
                 const { videoId } = await current.run()
                 if (current !== upload) return
                 upload = null
+                forgetUpload(uploadKey)
                 this.step = null
                 this.follow(videoId, { status: 'processing', title: nameWithoutEnding(this.file) })
             } catch (error) {
                 if (current !== upload) return
                 console.error(error)
-                this.step = stepAfter(error, upload)
-                this.problem = problemOf(error, this.file)
+                if (!upload.reference) forgetUpload(uploadKey)
+                const isTooOld = isResumed && error.reason === 'ended'
+                this.step = isTooOld ? 'refused' : stepAfter(error, upload)
+                this.problem = isTooOld ? TOO_OLD : problemOf(error, this.file)
             }
             this.unlockSave()
         },
 
-        /** Gives the row back to the Attached Video. */
+        /** Ends the upload, and gives the row back to the Attached Video. */
         cancel() {
             this.dropUpload()
             if (this.state !== this.video.id) this.follow(this.state)
@@ -343,13 +402,17 @@ export default function lakeviewVideo({
         },
 
         dropUpload() {
-            const current = upload
+            const cancelling = unfinished
+                ? this.server().cancel({ reference: unfinished.reference })
+                : upload?.cancel()
             upload = null
+            unfinished = null
+            forgetUpload(uploadKey)
             this.step = null
             this.problem = {}
             this.unlockSave()
             // Lakeview removes an upload that it could not cancel after 24 hours.
-            current?.cancel().catch((error) => console.error(error))
+            cancelling?.catch((error) => console.error(error))
         },
 
         isLocked: false,
@@ -358,6 +421,7 @@ export default function lakeviewVideo({
             if (this.isLocked) return
             this.isLocked = true
             this.markUpload(true)
+            window.addEventListener('beforeunload', askToStay)
             form?.dispatchEvent(
                 new CustomEvent('form-processing-started', {
                     detail: { message: 'Uploading video...' },
@@ -370,6 +434,7 @@ export default function lakeviewVideo({
             if (!this.isLocked) return
             this.isLocked = false
             this.markUpload(false)
+            window.removeEventListener('beforeunload', askToStay)
             form?.dispatchEvent(new CustomEvent('form-processing-finished'))
         },
 
@@ -406,7 +471,7 @@ const ROWS = {
 }
 
 /** The methods of the field that change nothing in the form. */
-const READS = ['checkVideo', 'listVideos']
+const READS = ['checkVideo', 'listVideos', 'findUnfinishedUpload']
 
 const emptyChooser = () => ({
     search: '',
@@ -419,7 +484,21 @@ const emptyChooser = () => ({
     problem: null,
 })
 
-const PROBLEMS = ['stopped', 'refused', 'unavailable', 'failed', 'rejected', 'archived', 'missing']
+const PROBLEMS = [
+    'stopped',
+    'refused',
+    'unavailable',
+    'mismatched',
+    'failed',
+    'rejected',
+    'archived',
+    'missing',
+]
+
+const TOO_OLD = { title: 'This upload is too old to resume.', advice: 'Upload the file again.' }
+
+/** The browser then shows its own question before it closes the tab. */
+const askToStay = (event) => event.preventDefault()
 
 let lastTurn = Promise.resolve()
 
@@ -449,6 +528,11 @@ function problemOf(error, file) {
         default:
             return { title: "The upload didn't finish. Try it again.", line: file.name }
     }
+}
+
+/** `file` is what the server knows of the Unfinished Upload. */
+function isSameFile({ name, size, lastModified }, file) {
+    return name === file.name && size === file.size && lastModified === file.lastChanged
 }
 
 function chooserProblemOf(answer) {

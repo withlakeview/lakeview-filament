@@ -63,6 +63,7 @@ it('refuses every upload call for a disabled field', function () {
 
         expect(callField($page, 'startUpload', ['name' => 'lesson.mp4', 'size' => 8]))->toMatchArray(['ok' => false, 'reason' => 'refused'])
             ->and(callField($page, 'resumeUpload', ['reference' => $reference]))->toMatchArray(['ok' => false, 'reason' => 'refused'])
+            ->and(callField($page, 'findUnfinishedUpload', ['reference' => $reference]))->toMatchArray(['ok' => false, 'reason' => 'refused'])
             ->and(callField($page, 'cancelUpload', ['reference' => $reference]))->toMatchArray(['ok' => false, 'reason' => 'refused'])
             ->and(callField($page, 'finishUpload', ['reference' => $reference]))->toMatchArray(['ok' => false, 'reason' => 'refused']);
     });
@@ -79,6 +80,7 @@ it('refuses every upload call for a hidden field', function () {
 
         expect(callField($page, 'startUpload', ['name' => 'lesson.mp4', 'size' => 8]))->toBeNull()
             ->and(callField($page, 'resumeUpload', ['reference' => 'any']))->toBeNull()
+            ->and(callField($page, 'findUnfinishedUpload', ['reference' => 'any']))->toBeNull()
             ->and(callField($page, 'cancelUpload', ['reference' => 'any']))->toBeNull()
             ->and(callField($page, 'finishUpload', ['reference' => 'any']))->toBeNull();
     });
@@ -94,6 +96,7 @@ it('refuses every upload call from a person who can only view', function () {
 
     expect(callField($page, 'startUpload', ['name' => 'lesson.mp4', 'size' => 8]))->toMatchArray(['ok' => false, 'reason' => 'refused'])
         ->and(callField($page, 'resumeUpload', ['reference' => 'any']))->toMatchArray(['ok' => false, 'reason' => 'refused'])
+        ->and(callField($page, 'findUnfinishedUpload', ['reference' => 'any']))->toMatchArray(['ok' => false, 'reason' => 'refused'])
         ->and(callField($page, 'cancelUpload', ['reference' => 'any']))->toMatchArray(['ok' => false, 'reason' => 'refused'])
         ->and(callField($page, 'finishUpload', ['reference' => 'any']))->toMatchArray(['ok' => false, 'reason' => 'refused']);
     editLesson()->assertForbidden();
@@ -120,7 +123,7 @@ it('refuses a changed reference', function (string $method, mixed $reference) {
     expect(callField(editLesson(), $method, ['reference' => $reference]))->toMatchArray(['ok' => false, 'reason' => 'refused']);
 
     Saloon::assertNothingSent();
-})->with(['finishUpload', 'resumeUpload', 'cancelUpload'])->with([
+})->with(['finishUpload', 'resumeUpload', 'cancelUpload', 'findUnfinishedUpload'])->with([
     'an ID that is not sealed' => ['u-1'],
     'nothing' => [null],
     'a list' => [['u-1']],
@@ -136,7 +139,7 @@ it('refuses the reference of another person', function (string $method) {
 
     expect(callField(editLesson(), $method, ['reference' => $reference]))->toMatchArray(['ok' => false, 'reason' => 'refused']);
     Saloon::assertSentCount(1);
-})->with(['finishUpload', 'resumeUpload', 'cancelUpload']);
+})->with(['finishUpload', 'resumeUpload', 'cancelUpload', 'findUnfinishedUpload']);
 
 it('refuses a file without a name or a size', function (mixed $name, mixed $size) {
     signIn();
@@ -290,6 +293,31 @@ it('tells the browser that an upload ended', function (array $answers) {
         ResumeSessionRequest::class => Lakeview::error(409, 'conflict'),
         GetSessionRequest::class => Lakeview::session(['status' => 'cancelled']),
     ]],
+]);
+
+it('names the file of an Unfinished Upload to the person who started it', function (MockResponse $answer) {
+    signIn();
+    Saloon::fake([CreateSessionRequest::class => Lakeview::sessionWithParts(total: 2, status: 201), GetSessionRequest::class => $answer]);
+    $file = ['name' => 'lesson.mp4', 'size' => 8, 'lastChanged' => 1_700_000_000_000];
+    $reference = callField(editLesson(), 'startUpload', $file)['reference'];
+
+    expect(callField(editLesson(), 'findUnfinishedUpload', ['reference' => $reference]))->toBe(['ok' => true, 'file' => $file]);
+})->with([
+    'parts are missing' => [Lakeview::session(['status' => 'uploading'])],
+    'Lakeview made the Video, but the answer was lost' => [Lakeview::session(['status' => 'completed', 'video_id' => 'vid-1'])],
+    'Lakeview does not answer' => [Lakeview::error(503, 'service_unavailable')],
+]);
+
+it('says that an Unfinished Upload is too old before I look for the file', function (MockResponse $answer) {
+    signIn();
+    Saloon::fake([CreateSessionRequest::class => Lakeview::sessionWithParts(total: 2, status: 201), GetSessionRequest::class => $answer]);
+    $reference = startedUpload();
+
+    expect(callField(editLesson(), 'findUnfinishedUpload', ['reference' => $reference]))->toBe(['ok' => false, 'reason' => 'ended']);
+})->with([
+    'gone' => [Lakeview::error(404, 'resource_not_found')],
+    'failed' => [Lakeview::session(['status' => 'failed'])],
+    'cancelled' => [Lakeview::session(['status' => 'cancelled'])],
 ]);
 
 it('cancels the Upload Session', function (MockResponse $answer) {

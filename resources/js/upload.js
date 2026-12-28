@@ -4,19 +4,33 @@
  *
  * Each call of `server` resolves to `{ ok: true, ... }` or `{ ok: false, reason, message, cause }`:
  *
- * - `start({ name, size })` gives `{ reference, partSize, parts: [{ number, url }] }`.
+ * - `start({ name, size, lastChanged })` gives `{ reference, partSize, parts: [{ number, url }] }`.
  * - `resume({ reference })` gives `{ partSize, parts }` with only the parts that are missing.
  * - `finish({ reference })` makes the Video and gives `{ videoId }`. It is safe to repeat: one upload gives one Video.
  * - `cancel({ reference })` ends the upload in Lakeview.
  * - `explainRefusedSite()` always answers `ok: false`, with the texts for that problem.
  */
 export class Upload {
-    /** Lakeview's name for the upload, sealed by the server. Null when there is nothing to resume. */
+    /**
+     * Lakeview's name for the upload, sealed by the server. Null when there is nothing to resume.
+     * With the `reference` of an earlier upload of the same file, only its missing parts are sent.
+     */
     reference = null
 
-    constructor(file, { server, onProgress = () => {}, onFinishing = () => {} }) {
+    constructor(
+        file,
+        {
+            server,
+            reference = null,
+            onStarted = () => {},
+            onProgress = () => {},
+            onFinishing = () => {},
+        },
+    ) {
         this.file = file
         this.server = server
+        this.reference = reference
+        this.onStarted = onStarted
         this.onProgress = onProgress
         this.onFinishing = onFinishing
         this.stopping = new AbortController()
@@ -56,9 +70,10 @@ export class Upload {
     }
 
     start() {
-        const { name, size } = this.file
-        this.starting = ask(() => this.server.start({ name, size })).then((answer) => {
+        const { name, size, lastModified: lastChanged } = this.file
+        this.starting = ask(() => this.server.start({ name, size, lastChanged })).then((answer) => {
             this.reference = answer.reference
+            this.onStarted(answer.reference)
             return answer
         })
         return this.starting

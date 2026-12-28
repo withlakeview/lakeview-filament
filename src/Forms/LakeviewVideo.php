@@ -7,6 +7,7 @@ namespace Lakeview\Filament\Forms;
 use Closure;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Field;
+use Filament\Forms\Components\Repeater;
 use Filament\Resources\Pages\ViewRecord;
 use Filament\Support\Components\Attributes\Exposed;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -21,6 +22,7 @@ use Lakeview\Filament\Library\UploadProblem;
 use Lakeview\Filament\Library\VideoLibrary;
 use Lakeview\Sdk\LakeviewException;
 use Livewire\Attributes\Renderless;
+use Livewire\Livewire;
 use Throwable;
 
 class LakeviewVideo extends Field
@@ -84,14 +86,14 @@ class LakeviewVideo extends Field
      */
     #[Exposed]
     #[Renderless]
-    public function startUpload(mixed $name = null, mixed $size = null): array
+    public function startUpload(mixed $name = null, mixed $size = null, mixed $lastChanged = null): array
     {
-        return $this->answer(static function (VideoLibrary $library, string $owner) use ($name, $size): array {
+        return $this->answer(static function (VideoLibrary $library, string $owner) use ($name, $size, $lastChanged): array {
             if (! is_string($name) || $name === '' || ! is_int($size)) {
                 throw UploadProblem::refused('The browser sent no file name or no size.');
             }
 
-            return $library->startUpload($name, $size, $owner);
+            return $library->startUpload($name, $size, is_int($lastChanged) ? $lastChanged : null, $owner);
         });
     }
 
@@ -101,6 +103,20 @@ class LakeviewVideo extends Field
     public function resumeUpload(mixed $reference = null): array
     {
         return $this->answer(static fn (VideoLibrary $library, string $owner): array => $library->resumeUpload(is_string($reference) ? $reference : '', $owner));
+    }
+
+    /**
+     * The file of an upload that the browser kept: the row shows its name.
+     *
+     * @return array<string, mixed>
+     */
+    #[Exposed]
+    #[Renderless]
+    public function findUnfinishedUpload(mixed $reference = null): array
+    {
+        return $this->answer(static fn (VideoLibrary $library, string $owner): array => [
+            'file' => $library->findUnfinishedUpload(is_string($reference) ? $reference : '', $owner),
+        ]);
     }
 
     /** @return array<string, mixed> */
@@ -353,13 +369,13 @@ class LakeviewVideo extends Field
     private function answer(Closure $work): array
     {
         try {
-            $user = Filament::auth()->user();
+            $owner = self::getOwner();
 
-            if ($user === null || ! $this->canChange()) {
+            if ($owner === null || ! $this->canChange()) {
                 throw UploadProblem::refused('This person cannot change this field.');
             }
 
-            return ['ok' => true, ...$work(app(VideoLibrary::class), $user::class.':'.$user->getAuthIdentifier())];
+            return ['ok' => true, ...$work(app(VideoLibrary::class), $owner)];
         } catch (UploadProblem $problem) {
             if ($problem->reason === UploadProblem::NOT_ACCEPTED) {
                 return ['ok' => false, 'reason' => $problem->reason, 'message' => $problem->getMessage()];
@@ -379,6 +395,13 @@ class LakeviewVideo extends Field
 
             return ['ok' => false, 'reason' => UploadProblem::NOT_YET];
         }
+    }
+
+    private static function getOwner(): ?string
+    {
+        $user = Filament::auth()->user();
+
+        return $user === null ? null : $user::class.':'.$user->getAuthIdentifier();
     }
 
     /** @return array<string, mixed> */
@@ -408,6 +431,49 @@ class LakeviewVideo extends Field
     public function getUploadMarkPath(): string
     {
         return "{$this->getStatePath()}_is_uploading";
+    }
+
+    /**
+     * The name under which the browser keeps an Unfinished Upload: one for each person, form,
+     * record and field. Null when the upload cannot be offered again.
+     */
+    public function getUnfinishedUploadKey(): ?string
+    {
+        $owner = self::getOwner();
+
+        if ($owner === null || ! $this->canChange() || ! $this->hasLastingPath()) {
+            return null;
+        }
+
+        $record = $this->getRecord();
+        $parts = [
+            $owner,
+            // The address tells apart the create forms of two parents or two tenants.
+            Livewire::originalPath(),
+            $this->getLivewire()::class,
+            $this->getContainer()->getOperation(),
+            $record instanceof Model ? [$record::class, $record->getKey()] : null,
+            $this->getStatePath(),
+        ];
+
+        return 'lakeview-upload-'.hash_hmac('sha256', json_encode($parts, JSON_THROW_ON_ERROR), (string) config('app.key'));
+    }
+
+    /**
+     * Only a saved item of a Repeater with a relationship has the same key at each load.
+     * Any other item gets a new one, or the number of its place, which can move.
+     */
+    private function hasLastingPath(): bool
+    {
+        $repeater = $this->getParentRepeater();
+
+        if ($repeater === null) {
+            return true;
+        }
+
+        return $repeater instanceof Repeater
+            && $repeater->hasRelationship()
+            && str_starts_with((string) $this->getParentRepeaterItem()?->getStatePath(isAbsolute: false), 'record-');
     }
 
     /** @param  array<mixed>  $state */

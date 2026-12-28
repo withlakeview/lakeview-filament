@@ -15,6 +15,7 @@ use Lakeview\Sdk\Data\VideoData;
 use Lakeview\Sdk\Lakeview;
 use Lakeview\Sdk\LakeviewConnector;
 use Lakeview\Sdk\LakeviewException;
+use Lakeview\Sdk\Requests\Uploads\GetRequest as GetSessionRequest;
 use Lakeview\Sdk\Requests\Videos\GetRequest;
 use Lakeview\Sdk\Requests\Videos\ListRequest;
 use Lakeview\Sdk\Requests\Videos\UpdateRequest;
@@ -53,12 +54,16 @@ final readonly class VideoLibrary
     ) {}
 
     /**
+     * The reference also holds what is known of the file. The browser keeps it, and only the
+     * owner can read the name of the file from it: see `findUnfinishedUpload`.
+     *
+     * @param  ?int  $lastChanged  As the browser gives it, in milliseconds.
      * @return array{reference: string, partSize: int, parts: list<array{number: int, url: string}>}
      *
      * @throws LakeviewException
      * @throws UploadProblem
      */
-    public function startUpload(string $fileName, int $fileSize, string $owner): array
+    public function startUpload(string $fileName, int $fileSize, ?int $lastChanged, string $owner): array
     {
         $ending = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
 
@@ -80,7 +85,31 @@ final readonly class VideoLibrary
             throw $this->findRefusalOfFile($exception) ?? $exception;
         }
 
-        return ['reference' => $this->seal($session->id, $owner), ...$this->partsToSend($session)];
+        $file = ['name' => $fileName, 'size' => $fileSize, 'lastChanged' => $lastChanged];
+
+        return ['reference' => $this->seal($session->id, $file, $owner), ...$this->partsToSend($session)];
+    }
+
+    /**
+     * The file of an Unfinished Upload. Lakeview is asked first, so that nobody looks for a
+     * large file in vain. Without a clear answer the upload is offered: `resumeUpload` asks again.
+     *
+     * @return array{name: string, size: int, lastChanged: ?int}
+     *
+     * @throws UploadProblem
+     */
+    public function findUnfinishedUpload(string $reference, string $owner): array
+    {
+        ['upload' => $sessionId, 'file' => $file] = $this->unseal($reference, $owner);
+
+        try {
+            $status = $this->impatientConnector()->ask(new GetSessionRequest($sessionId))->status;
+        } catch (LakeviewException $exception) {
+            return self::isMissing($exception) ? throw UploadProblem::ended('expired', $exception) : $file;
+        }
+
+        // A completed one can still give its Video.
+        return in_array($status, ['uploading', 'finalizing', 'completed'], true) ? $file : throw UploadProblem::ended($status);
     }
 
     /**
@@ -94,7 +123,7 @@ final readonly class VideoLibrary
      */
     public function resumeUpload(string $reference, string $owner): array
     {
-        $sessionId = $this->unseal($reference, $owner);
+        $sessionId = $this->unseal($reference, $owner)['upload'];
 
         try {
             return $this->partsToSend($this->lakeview->uploads()->resumeSession($sessionId));
@@ -123,7 +152,7 @@ final readonly class VideoLibrary
      */
     public function cancelUpload(string $reference, string $owner): void
     {
-        $sessionId = $this->unseal($reference, $owner);
+        $sessionId = $this->unseal($reference, $owner)['upload'];
 
         try {
             $this->lakeview->uploads()->cancel($sessionId);
@@ -144,7 +173,7 @@ final readonly class VideoLibrary
      */
     public function finishUpload(string $reference, string $owner): string
     {
-        $sessionId = $this->unseal($reference, $owner);
+        $sessionId = $this->unseal($reference, $owner)['upload'];
 
         try {
             // Lakeview reads the ETags from storage, so the browser does not have to send them.
@@ -512,12 +541,14 @@ final readonly class VideoLibrary
         };
     }
 
-    private function seal(string $sessionId, string $owner): string
+    /** @param  array{name: string, size: int, lastChanged: ?int}  $file */
+    private function seal(string $sessionId, array $file, string $owner): string
     {
-        return $this->encrypter->encryptString(json_encode(['upload' => $sessionId, 'owner' => $owner], JSON_THROW_ON_ERROR));
+        return $this->encrypter->encryptString(json_encode(['upload' => $sessionId, 'owner' => $owner, ...$file], JSON_THROW_ON_ERROR));
     }
 
-    private function unseal(string $reference, string $owner): string
+    /** @return array{upload: string, file: array{name: string, size: int, lastChanged: ?int}} */
+    private function unseal(string $reference, string $owner): array
     {
         try {
             $content = json_decode($this->encrypter->decryptString($reference), true);
@@ -525,10 +556,16 @@ final readonly class VideoLibrary
             throw UploadProblem::refused('The reference to the Upload Session was changed.', $exception);
         }
 
-        if (! is_array($content) || ($content['owner'] ?? null) !== $owner || ! is_string($content['upload'] ?? null)) {
+        if (! is_array($content) || ($content['owner'] ?? null) !== $owner) {
             throw UploadProblem::refused('The reference to the Upload Session belongs to another person.');
         }
 
-        return $content['upload'];
+        ['upload' => $sessionId, 'name' => $name, 'size' => $size, 'lastChanged' => $lastChanged] = $content;
+
+        if (! is_string($sessionId) || ! is_string($name) || ! is_int($size) || ! (is_int($lastChanged) || $lastChanged === null)) {
+            throw UploadProblem::refused('The reference to the Upload Session has other content.');
+        }
+
+        return ['upload' => $sessionId, 'file' => ['name' => $name, 'size' => $size, 'lastChanged' => $lastChanged]];
     }
 }
