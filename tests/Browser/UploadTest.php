@@ -7,8 +7,6 @@ use Illuminate\Support\Facades\Event;
 use Lakeview\Filament\Tests\TestCase;
 use Workbench\App\Models\Lesson;
 
-const PREPARING = 'Lakeview is preparing your video. You can save now.';
-
 it('sends a dropped file to storage, and the saved lesson has its Video ID', function () {
     signIn();
     $lesson = Lesson::factory()->create();
@@ -84,22 +82,6 @@ it('makes one Video when the answer of the panel is lost', function () {
     expect($this->standIn->videoIds())->toBe([$lesson->refresh()->video_id])
         ->and(array_count_values($this->standIn->calls())['POST /uploads'])->toBe(1);
 });
-
-it('makes no Video when storage does not take a part', function (array $settings) {
-    signIn();
-    $this->standIn($settings);
-
-    $page = openLesson(Lesson::factory()->create());
-    dropFile($page, 'lesson.mp4', 10);
-    $page->assertSee("The upload didn't finish. Try it again.");
-
-    expect($this->standIn->videoIds())->toBe([])
-        ->and($this->standIn->calls())->not->toContain('POST /uploads/:id/finalize');
-})->with([
-    'the connection drops' => [['parts' => [2 => ['drop' => true]]]],
-    'storage refuses, after a delay' => [['parts' => [2 => ['delay' => 200, 'status' => 503]]]],
-    'storage refuses the site' => [['allowsSites' => false]],
-]);
 
 it('plays the Attached Video', function () {
     signIn();

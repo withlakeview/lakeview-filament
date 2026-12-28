@@ -2,9 +2,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild resources/js/video-field.js --bundle --format=esm --target=es2022 --minify --outdir=dist",
-    "format": "prettier --write resources/js tests",
-    "format:check": "prettier --check resources/js tests"
+    "build": "esbuild resources/js/video-field.js resources/css/lakeview.css --entry-names=[name] --bundle --format=esm --target=es2022 --minify --outdir=dist",
+    "format": "prettier --write resources/js resources/css tests",
+    "format:check": "prettier --check resources/js resources/css tests"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

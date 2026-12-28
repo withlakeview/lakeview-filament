@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Lakeview\Filament;
 
 use Filament\Support\Assets\AlpineComponent;
+use Filament\Support\Assets\Css;
 use Filament\Support\Facades\FilamentAsset;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
@@ -20,6 +21,7 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
     {
         FilamentAsset::register([
             AlpineComponent::make('video-field', __DIR__.'/../dist/video-field.js'),
+            Css::make('lakeview', __DIR__.'/../dist/lakeview.css'),
         ], package: 'lakeview/filament');
     }
 }

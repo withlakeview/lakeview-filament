@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Lakeview\Filament\Tests\BrowserTestCase;
+use Lakeview\Filament\Tests\Support\StandIn;
 use Lakeview\Filament\Tests\TestCase;
 use Livewire\Features\SupportTesting\Testable;
 use Livewire\Livewire;
@@ -10,6 +11,10 @@ use Pest\Browser\Api\AwaitableWebpage;
 use Workbench\App\Filament\Resources\Lessons\Pages\EditLesson;
 use Workbench\App\Models\Lesson;
 use Workbench\App\Models\User;
+
+const PREPARING = 'Lakeview is preparing your video. You can save now.';
+const NOT_FINISHED = "The upload didn't finish. Try it again.";
+const UNAVAILABLE = "Video uploads aren't available right now.";
 
 pest()->extend(TestCase::class)->in('Livewire');
 pest()->extend(BrowserTestCase::class)->in('Browser');
@@ -62,4 +67,19 @@ function dropFile(AwaitableWebpage $page, string $name, int $size, string $field
             field.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
         })()
     JS);
+}
+
+/** Makes the waits between two tries short. */
+function shortenWaits(AwaitableWebpage $page): void
+{
+    $page->script('(() => { const wait = window.setTimeout; window.setTimeout = (run, time, ...rest) => wait(run, time / 20, ...rest) })()');
+}
+
+/** @return list<int> How many times each part reached storage, in the order of the parts. */
+function timesSent(StandIn $standIn): array
+{
+    $times = array_count_values(array_column($standIn->parts(), 'number'));
+    ksort($times);
+
+    return array_values($times);
 }

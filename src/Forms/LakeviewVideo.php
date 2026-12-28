@@ -16,6 +16,7 @@ use Lakeview\Filament\Library\UploadProblem;
 use Lakeview\Filament\Library\VideoLibrary;
 use Lakeview\Sdk\LakeviewException;
 use Livewire\Attributes\Renderless;
+use Throwable;
 
 class LakeviewVideo extends Field
 {
@@ -40,8 +41,9 @@ class LakeviewVideo extends Field
      * The browser gets one of these answers, or null when Filament does not find the field:
      *
      * - `['ok' => true, ...]`
-     * - `['ok' => false, 'reason' => ..., 'message' => ...]`, with a text for the editor. The
-     *   reason is `refused`, `not_yet` (the same call can work later), `ended` or `unavailable`.
+     * - `['ok' => false, 'reason' => ...]`, with one of the reasons of `UploadProblem`. Two of
+     *   them have a `message` for the editor: `not_accepted` and `unavailable`. In debug mode,
+     *   `unavailable` also has its `cause`.
      *
      * @return array<string, mixed>
      */
@@ -50,12 +52,47 @@ class LakeviewVideo extends Field
     public function startUpload(mixed $name = null, mixed $size = null): array
     {
         return $this->answer(static function (VideoLibrary $library, string $owner) use ($name, $size): array {
-            if (! is_string($name) || $name === '' || ! is_int($size) || $size < 1) {
+            if (! is_string($name) || $name === '' || ! is_int($size)) {
                 throw UploadProblem::refused('The browser sent no file name or no size.');
             }
 
             return $library->startUpload($name, $size, $owner);
         });
+    }
+
+    /** @return array<string, mixed> */
+    #[Exposed]
+    #[Renderless]
+    public function resumeUpload(mixed $reference = null): array
+    {
+        return $this->answer(static fn (VideoLibrary $library, string $owner): array => $library->resumeUpload(is_string($reference) ? $reference : '', $owner));
+    }
+
+    /** @return array<string, mixed> */
+    #[Exposed]
+    #[Renderless]
+    public function cancelUpload(mixed $reference = null): array
+    {
+        return $this->answer(static function (VideoLibrary $library, string $owner) use ($reference): array {
+            $library->cancelUpload(is_string($reference) ? $reference : '', $owner);
+
+            return [];
+        });
+    }
+
+    /**
+     * Only the browser can notice that storage does not allow the site. This writes the cause
+     * to the log, and gives the text for the editor.
+     *
+     * @return array<string, mixed>
+     */
+    #[Exposed]
+    #[Renderless]
+    public function explainRefusedSite(): array
+    {
+        return $this->answer(static fn (): array => throw UploadProblem::siteRefused(
+            request()->header('Origin') ?? request()->getSchemeAndHttpHost(),
+        ));
     }
 
     /** @return array<string, mixed> */
@@ -87,18 +124,62 @@ class LakeviewVideo extends Field
 
             return ['ok' => true, ...$work(app(VideoLibrary::class), $user::class.':'.$user->getAuthIdentifier())];
         } catch (UploadProblem $problem) {
+            if ($problem->reason === UploadProblem::NOT_ACCEPTED) {
+                return ['ok' => false, 'reason' => $problem->reason, 'message' => $problem->getMessage()];
+            }
+
             report($problem);
 
-            return ['ok' => false, 'reason' => $problem->reason, 'message' => "The upload didn't finish. Try it again."];
+            return $problem->reason === UploadProblem::UNAVAILABLE
+                ? self::unavailable($problem)
+                : ['ok' => false, 'reason' => $problem->reason];
         } catch (LakeviewException $exception) {
             report($exception);
 
-            return [
-                'ok' => false,
-                'reason' => self::canWorkLater($exception) ? 'not_yet' : 'unavailable',
-                'message' => self::UNAVAILABLE,
-            ];
+            return self::canWorkLater($exception)
+                ? ['ok' => false, 'reason' => UploadProblem::NOT_YET]
+                : self::unavailable($exception);
         }
+    }
+
+    /** @return array<string, mixed> */
+    private static function unavailable(Throwable $cause): array
+    {
+        return [
+            'ok' => false,
+            'reason' => UploadProblem::UNAVAILABLE,
+            'message' => self::UNAVAILABLE,
+            ...(config('app.debug') ? ['cause' => $cause->getMessage()] : []),
+        ];
+    }
+
+    /**
+     * Filament locks its own Save button during an upload, but not every other button that can
+     * save. So the browser sends this mark next to the ID, and the server refuses the save.
+     */
+    public function getUploadMarkPath(): string
+    {
+        return "{$this->getStatePath()}_is_uploading";
+    }
+
+    /** @param  array<mixed>  $state */
+    public function dehydrateState(array &$state, bool $isDehydrated = true): void
+    {
+        parent::dehydrateState($state, $isDehydrated);
+
+        // A Repeater that stores its items as JSON would save the mark in the record.
+        Arr::forget($state, $this->getUploadMarkPath());
+    }
+
+    /** @return array<mixed> */
+    public function getValidationRules(): array
+    {
+        if (data_get($this->getLivewire(), $this->getUploadMarkPath()) !== true) {
+            return parent::getValidationRules();
+        }
+
+        // No other rule: `nullable` would skip this one, and `required` would hide its text.
+        return [static fn (string $attribute, mixed $value, Closure $fail) => $fail('The video is still uploading. Save again when the whole file is sent.')];
     }
 
     /** A changed ID must be a Video in Lakeview. An ID that did not change never blocks a save. */

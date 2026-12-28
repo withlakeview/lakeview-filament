@@ -37,12 +37,13 @@ final class Lakeview
         return self::document('video', $id, $attributes, $status);
     }
 
-    public static function error(int $status, string $code): MockResponse
+    public static function error(int $status, string $code, ?string $detail = null): MockResponse
     {
         return MockResponse::make(['errors' => [[
             'status' => (string) $status,
             'code' => $code,
             'title' => $code,
+            'detail' => $detail ?? $code,
             'meta' => ['retryable' => $status >= 500],
         ]]], $status);
     }

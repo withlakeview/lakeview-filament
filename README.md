@@ -20,8 +20,8 @@ npx playwright install chromium --only-shell
 | `composer test -- tests/Livewire` | Runs the form tests. `Saloon::fake()` answers for Lakeview. |
 | `composer test -- tests/Browser` | Runs the tests in a real browser. `tests/Support/stand-in.mjs` answers for Lakeview and its storage. |
 | `composer check` | Checks the format and the types, and checks that `dist` is up to date. |
-| `composer format` | Formats the PHP and the JavaScript. |
-| `npm run build` | Builds `dist` from `resources/js`. Commit the result. |
+| `composer format` | Formats the PHP, the JavaScript and the CSS. |
+| `npm run build` | Builds `dist` from `resources/js` and `resources/css`. Commit the result. |
 
 No test calls a real Lakeview.
 

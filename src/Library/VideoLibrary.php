@@ -39,25 +39,83 @@ final readonly class VideoLibrary
      * @return array{reference: string, partSize: int, parts: list<array{number: int, url: string}>}
      *
      * @throws LakeviewException
+     * @throws UploadProblem
      */
     public function startUpload(string $fileName, int $fileSize, string $owner): array
     {
         $ending = strtolower(pathinfo($fileName, PATHINFO_EXTENSION));
 
-        $session = $this->lakeview->uploads()->createSession([
-            'file_name' => $fileName,
-            'file_size' => $fileSize,
-            'content_type' => self::CONTENT_TYPES[$ending] ?? 'application/octet-stream',
-        ]);
+        if (! isset(self::CONTENT_TYPES[$ending])) {
+            throw UploadProblem::notAccepted("Lakeview doesn't accept this file type. Use MP4, MOV, MKV, WebM or TS.");
+        }
 
-        return [
-            'reference' => $this->seal($session->id, $owner),
-            'partSize' => $session->partSize,
-            'parts' => array_map(
-                static fn (UploadSessionPresignedUrlsData $part): array => ['number' => $part->partNumber, 'url' => $part->url],
-                $session->presignedUrls ?? [],
-            ),
-        ];
+        if ($fileSize < 1) {
+            throw UploadProblem::notAccepted('This file is empty.');
+        }
+
+        try {
+            $session = $this->lakeview->uploads()->createSession([
+                'file_name' => $fileName,
+                'file_size' => $fileSize,
+                'content_type' => self::CONTENT_TYPES[$ending],
+            ]);
+        } catch (LakeviewException $exception) {
+            throw $this->findRefusalOfFile($exception) ?? $exception;
+        }
+
+        return ['reference' => $this->seal($session->id, $owner), ...$this->partsToSend($session)];
+    }
+
+    /**
+     * New addresses for the parts that storage does not have. There are none when Lakeview
+     * has the whole file: `finishUpload` then gives the Video.
+     *
+     * @return array{partSize: int, parts: list<array{number: int, url: string}>}
+     *
+     * @throws LakeviewException
+     * @throws UploadProblem
+     */
+    public function resumeUpload(string $reference, string $owner): array
+    {
+        $sessionId = $this->unseal($reference, $owner);
+
+        try {
+            return $this->partsToSend($this->lakeview->uploads()->resumeSession($sessionId));
+        } catch (LakeviewException $exception) {
+            if ($exception->status === 404) {
+                throw UploadProblem::ended('expired', $exception);
+            }
+
+            if ($exception->status !== 409) {
+                throw $exception;
+            }
+
+            $session = $this->lakeview->uploads()->get($sessionId);
+
+            return match ($session->status) {
+                'completed', 'finalizing' => ['partSize' => $session->partSize, 'parts' => []],
+                'uploading' => throw UploadProblem::notYet('Lakeview could not resume the upload yet.', $exception),
+                default => throw UploadProblem::ended($session->status, $exception),
+            };
+        }
+    }
+
+    /**
+     * @throws LakeviewException
+     * @throws UploadProblem
+     */
+    public function cancelUpload(string $reference, string $owner): void
+    {
+        $sessionId = $this->unseal($reference, $owner);
+
+        try {
+            $this->lakeview->uploads()->cancel($sessionId);
+        } catch (LakeviewException $exception) {
+            // The Upload Session is gone or over, so there is nothing to cancel.
+            if (! in_array($exception->status, [404, 409], true)) {
+                throw $exception;
+            }
+        }
     }
 
     /**
@@ -94,7 +152,7 @@ final readonly class VideoLibrary
             $isRefusal = $exception->status >= 400 && $exception->status < 500 && $exception->status !== 409;
 
             // Any other error can arrive after Lakeview made the Video.
-            return $isRefusal ? throw $exception : $this->videoOf($sessionId, $exception);
+            return $isRefusal ? throw $this->findRefusalOfFile($exception) ?? $exception : $this->videoOf($sessionId, $exception);
         }
     }
 
@@ -113,6 +171,28 @@ final readonly class VideoLibrary
         }
 
         return true;
+    }
+
+    /** @return array{partSize: int, parts: list<array{number: int, url: string}>} */
+    private function partsToSend(UploadSessionData $session): array
+    {
+        return [
+            'partSize' => $session->partSize,
+            'parts' => array_map(
+                static fn (UploadSessionPresignedUrlsData $part): array => ['number' => $part->partNumber, 'url' => $part->url],
+                $session->presignedUrls ?? [],
+            ),
+        ];
+    }
+
+    private function findRefusalOfFile(LakeviewException $exception): ?UploadProblem
+    {
+        return match ($exception->status) {
+            402 => UploadProblem::notAccepted('Your Lakeview plan has no room for this video.', $exception),
+            // Lakeview says which limit of the plan the file does not meet.
+            422 => UploadProblem::notAccepted($exception->detail ?? "Lakeview doesn't accept this file.", $exception),
+            default => null,
+        };
     }
 
     /** @param  list<UploadSessionCompletedPartsData>  $parts */

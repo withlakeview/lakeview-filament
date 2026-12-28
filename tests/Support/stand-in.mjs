@@ -17,6 +17,10 @@ const defaults = {
     allowsSites: true,
     // Lakeview makes the Video, but no answer to finalize arrives.
     losesFinalizeAnswer: false,
+    // Storage answers 403 to the addresses that came with the start of an upload.
+    refusesFirstAddresses: false,
+    // Lakeview refuses to start an upload: { "status": 402, "code": "storage_quota_exceeded" }.
+    refusesUploads: null,
     // What storage does with a part, by its number:
     // { "2": { "drop": true, "delay": 500, "status": 503, "times": 1 } }. Without `times`, always.
     parts: {},
@@ -48,6 +52,7 @@ function sessionDocument(session, withParts = false) {
         video_id: session.videoId,
     })
     if (withParts) {
+        session.addressesGiven++
         const numbers = Array.from({ length: session.totalParts }, (_, index) => index + 1)
         Object.assign(document.data.attributes, {
             presigned_urls: numbers
@@ -55,7 +60,7 @@ function sessionDocument(session, withParts = false) {
                 .map((number) => ({
                     part_number: number,
                     // As long as a real signed address.
-                    url: `${origin}/storage/${session.id}/${number}?X-Amz-Signature=${'0'.repeat(400)}`,
+                    url: `${origin}/storage/${session.id}/${number}?given=${session.addressesGiven}&X-Amz-Signature=${'0'.repeat(400)}`,
                 })),
             completed_parts: numbers
                 .filter((number) => session.stored.has(number))
@@ -79,6 +84,10 @@ const refusal = (status, code, detail = code) => [
 
 const lakeview = {
     'POST /uploads'({ body }) {
+        if (settings.refusesUploads) {
+            const { status, code, detail } = settings.refusesUploads
+            return refusal(status, code, detail)
+        }
         const session = {
             id: randomUUID(),
             fileName: body.file_name,
@@ -89,6 +98,7 @@ const lakeview = {
             status: 'uploading',
             videoId: null,
             stored: new Map(),
+            addressesGiven: 0,
         }
         sessions.set(session.id, session)
         return [201, sessionDocument(session, true)]
@@ -152,6 +162,8 @@ function answerLakeview(request, response, path, body) {
 }
 
 async function answerStorage(request, response, path, body) {
+    // On a connection that it used before, Chrome sends a dropped request again by itself.
+    response.setHeader('Connection', 'close')
     const cors = settings.allowsSites
         ? {
               'Access-Control-Allow-Origin': '*',
@@ -163,6 +175,8 @@ async function answerStorage(request, response, path, body) {
     if (request.method === 'OPTIONS') {
         return response.writeHead(settings.allowsSites ? 204 : 403, cors).end()
     }
+    // A signed address is only for the upload of its part.
+    if (request.method !== 'PUT') return response.writeHead(403, cors).end()
 
     const [, , id, part] = path.split('/')
     const number = Number(part)
@@ -176,6 +190,9 @@ async function answerStorage(request, response, path, body) {
     }
 
     const session = sessions.get(id)
+    if (settings.refusesFirstAddresses && request.url.includes('?given=1&')) {
+        return response.writeHead(403, cors).end()
+    }
     if (session?.status !== 'uploading') return response.writeHead(404, cors).end()
 
     const etag = `"${number.toString(16).padStart(32, '0')}"`

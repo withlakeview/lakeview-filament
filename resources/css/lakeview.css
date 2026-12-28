@@ -1,0 +1,162 @@
+.lakeview-video {
+    --lakeview-text: var(--gray-950);
+    --lakeview-muted: var(--gray-500);
+    --lakeview-line: var(--gray-300);
+    --lakeview-soft: var(--gray-100);
+    --lakeview-card: #fff;
+    --lakeview-link: var(--primary-700);
+    --lakeview-error: var(--danger-600);
+
+    container-type: inline-size;
+    border: 1px solid var(--lakeview-line);
+    border-radius: 0.75rem;
+    background: var(--lakeview-card);
+    color: var(--lakeview-text);
+    font-size: 0.875rem;
+    line-height: 1.125rem;
+}
+
+.dark .lakeview-video {
+    --lakeview-text: #fff;
+    --lakeview-muted: var(--gray-400);
+    --lakeview-line: var(--gray-600);
+    --lakeview-soft: var(--gray-800);
+    --lakeview-card: var(--gray-900);
+    --lakeview-link: var(--primary-400);
+    --lakeview-error: var(--danger-400);
+}
+
+.lakeview-video.is-dragged-over {
+    border-color: var(--primary-500);
+    outline: 1px solid var(--primary-500);
+}
+
+/* The heights are fixed, so that no state moves the rest of the form. */
+.lakeview-video-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.875rem;
+    height: 6rem;
+    padding: 0.75rem;
+}
+
+.lakeview-video-poster {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    width: 8rem;
+    height: 4.5rem;
+    border-radius: 0.5rem;
+    background: var(--lakeview-soft);
+    color: var(--gray-400);
+}
+
+.lakeview-video-poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.lakeview-video-poster svg {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
+.lakeview-video-spinner {
+    color: var(--primary-500);
+}
+
+.lakeview-video-title,
+.lakeview-video-line {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+}
+
+.lakeview-video-title {
+    font-weight: 600;
+}
+
+.lakeview-video-title.is-one-line {
+    -webkit-line-clamp: 1;
+}
+
+.lakeview-video-title.is-error {
+    color: var(--lakeview-error);
+}
+
+.lakeview-video-line {
+    color: var(--lakeview-muted);
+}
+
+.lakeview-video-progress {
+    display: grid;
+    gap: 0.4375rem;
+    margin-top: 0.4375rem;
+}
+
+.lakeview-video-bar {
+    overflow: hidden;
+    height: 0.375rem;
+    border-radius: 1rem;
+    background: var(--lakeview-line);
+}
+
+.lakeview-video-bar > div {
+    height: 100%;
+    background: var(--primary-500);
+    transition: width 0.2s;
+}
+
+.lakeview-video-link {
+    color: var(--lakeview-link);
+    font-weight: 600;
+}
+
+.lakeview-video-link:hover {
+    text-decoration: underline;
+}
+
+.lakeview-video-buttons {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+}
+
+.lakeview-video-under {
+    padding: 0 0.75rem 0.75rem;
+}
+
+.lakeview-video-under iframe {
+    width: 100%;
+    max-width: 40rem;
+    aspect-ratio: 16 / 9;
+    border: 0;
+    border-radius: 0.75rem;
+}
+
+/* The width of the field counts, not the one of the window: a field can be in a narrow column. */
+@container (max-width: 40rem) {
+    .lakeview-video-row {
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-rows: 5.625rem 2.25rem;
+        gap: 0.625rem 0.75rem;
+        height: 10rem;
+    }
+
+    .lakeview-video-poster {
+        width: 6rem;
+        height: 3.375rem;
+    }
+
+    .lakeview-video-title {
+        -webkit-line-clamp: 3;
+    }
+
+    .lakeview-video-buttons {
+        grid-column: 1 / -1;
+    }
+}
