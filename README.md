@@ -102,10 +102,11 @@ Repeater::make('chapters')
 
 The name in `titleFrom()` is relative to the field, as in Filament's `$get()`: here it is the title of the chapter. `titleFrom('../../title')` is the title of the lesson.
 
-A Repeater without `->relationship()` stores its items as JSON, and gives them new keys at each load. Two things are different there:
+A Repeater without `->relationship()` stores its items as JSON, and gives them new keys at each load. So after the tab was closed, an Unfinished Upload is not offered again there. This is also so in a Builder, and in a new item that is not saved yet.
 
-- After the tab was closed, an Unfinished Upload is not offered again. This is also so in a Builder, and in a new item that is not saved yet.
-- A save checks a changed Video ID in Lakeview. Here, an ID counts as not changed when any item of the saved Repeater has it.
+### What a save checks
+
+A save asks Lakeview if a changed Video ID exists. An ID that the form was opened with never blocks a save, also when Lakeview does not answer or the Video is gone. This is so in every Repeater, and in a form without a record, such as a settings page.
 
 ### People who can only view
 
@@ -119,7 +120,7 @@ use Lakeview\Filament\Tables\LakeviewVideoColumn;
 LakeviewVideoColumn::make('video_id')->label('Video'),
 ```
 
-The column shows a small poster, a label when the Video is not ready, and a placeholder when there is no Video. The table opens with the last known status and never waits for Lakeview. After that, it checks the Videos that can still change, at most 10 for each load.
+The column shows a small poster, a label when the Video is not ready, and a placeholder when there is no Video. The table opens with the last known status and never waits for Lakeview. After that, it checks the Videos that can still change, at most 10 for each load. A table with two of these columns checks at most 10 for each column.
 
 A Video that was ready is not checked again in the table. So if somebody deletes it in Lakeview, the table shows this only after someone opens the record.
 
@@ -150,7 +151,7 @@ In a test, `Saloon::fake()` answers in the place of Lakeview, so no call leaves 
 composer require --dev saloonphp/laravel-plugin
 ```
 
-A save asks Lakeview only if the Video ID changed. This test puts a Video on a lesson. Its class uses `RefreshDatabase`. The answer needs all of these attributes:
+This test puts a Video on a lesson. Its class uses `RefreshDatabase`. The answer needs all of these attributes:
 
 ```php
 use App\Filament\Resources\Lessons\Pages\EditLesson;
