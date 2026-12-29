@@ -105,27 +105,9 @@ The command checks your token and adds the migration of this package to your app
 
 3. In Lakeview, open **Settings**, then **Embed origins**, and add the address of your panel, for example `https://example.com`. The player works only on the addresses in this list. `http://localhost:8000` and `http://127.0.0.1:8000` are two addresses.
 
-### Install from a directory
+### When you deploy
 
-Do this to work on the package itself. Run this in your application. The path is the one to this repository, here next to your application:
-
-```sh
-composer config repositories.lakeview-filament path ../lakeview-filament
-composer require "lakeview/filament:@dev"
-```
-
-Composer links the directory, so a change in it works in your application at once. After a change to `dist`, run `php artisan filament:assets`.
-
-To use a local Lakeview, set its addresses before you run the setup command. Without them, your application calls the production Lakeview:
-
-```env
-LAKEVIEW_SDK_BASE_URL=https://lakeview.example/api/v1
-LAKEVIEW_PLAYER_URL=https://player.example
-```
-
-### On your production server
-
-On your production server, run `php artisan migrate`, set the token, and allow the address of that site too.
+On your server, run `php artisan migrate`, set the token, and allow the address of that site in Lakeview too.
 
 ## The field
 
@@ -277,12 +259,6 @@ The log has the cause and the fix of a broken setup. With `APP_DEBUG=true`, the 
 
 In Filament 4, the calls of one page wait for each other. So while Lakeview is slow to answer a status check, a save can wait up to 4 seconds. In Filament 5 it does not wait.
 
-| Setting in `.env` | Use |
-| --- | --- |
-| `LAKEVIEW_SDK_TOKEN` | Your API token. |
-| `LAKEVIEW_SDK_BASE_URL` | The address of Lakeview's API. Change it only for another Lakeview, such as a local one. |
-| `LAKEVIEW_PLAYER_URL` | The address of Lakeview's player and posters. Change it together with the address of the API. |
-
 ## Development
 
 You need PHP 8.3 or later, Node 22 or later, and one download of the test browser.
@@ -316,6 +292,17 @@ composer update -W                 # back to Filament 5
 
 In a browser test, wait for an element with `assertPresent()` before you read its attributes: `assertAttribute()` waits without an end for an element that is not there. Playwright stays on 1.65, because the browser plugin of Pest cannot start 1.66.
 
+### Try a change in your own application
+
+Run this in your application, with the path to your copy of this repository:
+
+```sh
+composer config repositories.lakeview-filament path ../lakeview-filament
+composer require "lakeview/filament:@dev"
+```
+
+A change in the package then works in your application at once. After a change to `dist`, run `php artisan filament:assets`.
+
 ### The demo panel
 
 ```sh
@@ -326,7 +313,7 @@ composer demo -- --port=8000
 
 Open `/admin` on the address that it prints. Sign in as `editor@example.com`, or as `viewer@example.com` to see what a person who can only view gets. The password is `password`.
 
-The demo uses the local Lakeview at `https://lakeview.example`, never the production one: see `testbench.yaml`. The player works only on a site that your Team in Lakeview allows, for example `http://localhost:8000`.
+The demo works with the Lakeview account of your token, so a Video that you upload there is a real one. The player works only on a site that your Team in Lakeview allows, for example `http://localhost:8000`.
 
 `composer demo:build` empties the demo's database. Run it again after `composer install` or `composer update`, because they remove that database.
 
