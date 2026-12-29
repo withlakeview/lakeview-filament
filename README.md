@@ -2,7 +2,7 @@
 
 A form field for Filament that sends a video file to [Lakeview](https://withlakeview.com) and keeps its Video ID on your record, and a table column that shows the poster and the status of the Video.
 
-This package is in development and is not on Packagist yet. Until Lakeview's production storage accepts uploads from other sites, an upload works only with a local Lakeview.
+This is an early version. Uploads from your site to withlakeview.com do not work yet: Lakeview's storage still refuses files from other sites, and we are about to change that. You can already choose Videos that are in your Lakeview library, play them, and show them in a table.
 
 - [Quick start](#quick-start)
 - [Install](#install)
@@ -76,8 +76,6 @@ You need PHP 8.3 or later, Laravel 12 or 13, a [Filament panel](https://filament
 composer require lakeview/filament
 ```
 
-The package is not on Packagist yet, so this command does not find it today. Until then, [install it from a directory](#install-from-a-directory).
-
 In Lakeview, open **Settings**, then **API tokens**, and make a token with the scope `mcp` or `full`. The scope `mcp` cannot delete Videos. Put the token in the `.env` file of your application, and check that `APP_URL` is the address of your site as the browser shows it, with its port:
 
 ```env
@@ -109,7 +107,7 @@ The command checks your token and adds the migration of this package to your app
 
 ### Install from a directory
 
-Run this in your application. The path is the one to this repository, here next to your application:
+Do this to work on the package itself. Run this in your application. The path is the one to this repository, here next to your application:
 
 ```sh
 composer config repositories.lakeview-filament path ../lakeview-filament

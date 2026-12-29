@@ -238,5 +238,5 @@ it('follows each Video of a Repeater', function () {
     $page->assertSee('First')->assertSee("Lakeview couldn't prepare this video.")->assertSee('Third');
     $page->wait(6);
     expect(checks($this->standIn))->toBe(4)
-        ->and(StatusCopy::pluck('status', 'video_id')->all())->toBe(['vid-1' => 'ready', 'vid-2' => 'failed', 'vid-3' => 'ready']);
+        ->and(StatusCopy::orderBy('video_id')->pluck('status', 'video_id')->all())->toBe(['vid-1' => 'ready', 'vid-2' => 'failed', 'vid-3' => 'ready']);
 });

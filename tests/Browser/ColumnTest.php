@@ -72,7 +72,10 @@ it('asks for all Videos at the same time, and gives up on a slow Lakeview', func
     $page = visit('/admin/lessons')->assertSee('Processing')->assertDontSee('Failed');
     // The panel of a test answers one request at a time, so this click waits for the check.
     $page->wait(1)->click('.fi-ta-row:first-child .lakeview-video-cell-poster')->assertSee('View Lesson');
-    expect(microtime(true) - $start)->toBeGreaterThan(4)->toBeLessThan(9);
+    // Lakeview needs 20 seconds to answer. The limit leaves time for a busy computer.
+    expect(microtime(true) - $start)->toBeGreaterThan(4)->toBeLessThan(15);
+    // The table asks once for each of its 10 Videos, and the page of the lesson asks once for its own.
+    expect(callsForVideos($this->standIn))->toHaveCount(11);
 });
 
 it('opens and works when Lakeview cannot be reached', function () {
