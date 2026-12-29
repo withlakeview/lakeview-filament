@@ -2,7 +2,7 @@
 
 A form field for Filament that sends a video file to [Lakeview](https://withlakeview.com) and keeps its Video ID on your record, and a table column that shows the poster and the status of the Video.
 
-This is an early version. Uploads from your site to withlakeview.com do not work yet: Lakeview's storage still refuses files from other sites, and we are about to change that. You can already choose Videos that are in your Lakeview library, play them, and show them in a table.
+This is an early version.
 
 - [Quick start](#quick-start)
 - [Install](#install)
