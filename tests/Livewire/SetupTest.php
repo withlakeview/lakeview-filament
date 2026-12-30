@@ -3,8 +3,11 @@
 declare(strict_types=1);
 
 use Filament\Facades\Filament;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\ServiceProvider;
+use Lakeview\Filament\LakeviewFilamentServiceProvider;
 use Lakeview\Filament\Tests\Support\Lakeview;
 use Lakeview\Filament\Tests\TestCase;
 use Lakeview\Sdk\Requests\Capabilities\ListRequest;
@@ -16,12 +19,13 @@ use Saloon\Laravel\Facades\Saloon;
 
 const TABLE = 'lakeview_status_copies';
 const RUN_MIGRATION = 'Run this migration now? It adds the table lakeview_status_copies to your database.';
+const UPDATE_TABLE = 'Run the migrations that your database does not have yet? They update the table lakeview_status_copies.';
 const ALLOW_PANEL = 'Allow https://panel.example.com in Lakeview? The player then works on this site for all Videos of your Team.';
 
-/** @return list<string> The copies of the migration in the application. */
+/** @return list<string> The copies of the migrations in the application. */
 function addedMigrations(): array
 {
-    return File::glob(database_path('migrations/*_create_lakeview_status_copies_table.php'));
+    return File::glob(database_path('migrations/*_lakeview_status_copies_table.php'));
 }
 
 /** @param  array<class-string, MockResponse>  $answers */
@@ -103,8 +107,8 @@ it('adds the migration, and runs only this one after a yes', function () {
         ->expectsConfirmation(ALLOW_PANEL, 'no')
         ->assertSuccessful();
 
-    expect(addedMigrations())->toHaveCount(1)
-        ->and(Schema::hasTable(TABLE))->toBeTrue()
+    expect(addedMigrations())->toHaveCount(2)
+        ->and(Schema::hasColumn(TABLE, 'search_markup'))->toBeTrue()
         ->and(Schema::hasTable('lessons'))->toBeFalse();
 });
 
@@ -219,7 +223,7 @@ it('adds nothing twice', function () {
         ->expectsOutputToContain('The table lakeview_status_copies is in your database.')
         ->assertSuccessful();
 
-    expect(addedMigrations())->toHaveCount(1);
+    expect(addedMigrations())->toHaveCount(2);
     Saloon::mockClient()->assertSentCount(1, AddEmbedOriginRequest::class);
 });
 
@@ -229,6 +233,39 @@ it('does not add the migration when the table is there', function () {
     $this->artisan('lakeview-filament:setup', ['--no-interaction' => true])->assertSuccessful();
 
     expect(addedMigrations())->toBeEmpty();
+});
+
+it('adds the Search markup to the table of an earlier version, and keeps its Status Copies', function () {
+    fakeLakeview();
+    tableOfFirstVersion();
+    // The application has the migration of the first version already, and ran it. The package found it when it started.
+    [$firstMigration] = array_values(ServiceProvider::pathsToPublish(LakeviewFilamentServiceProvider::class, LakeviewFilamentServiceProvider::MIGRATIONS));
+    File::copy(__DIR__.'/../../database/migrations/2026_12_28_000000_create_lakeview_status_copies_table.php', $firstMigration);
+    DB::table('migrations')->insert(['migration' => basename($firstMigration, '.php'), 'batch' => 1]);
+
+    $this->artisan('lakeview-filament:setup')
+        ->expectsOutputToContain('_add_search_markup_to_lakeview_status_copies_table.php')
+        ->expectsConfirmation(UPDATE_TABLE, 'yes')
+        ->expectsConfirmation(ALLOW_PANEL, 'no')
+        ->assertSuccessful();
+
+    expect(addedMigrations())->toHaveCount(2)
+        ->and(basename(addedMigrations()[0]))->toBe(basename($firstMigration))
+        ->and(Schema::hasColumns(TABLE, ['width', 'height', 'search_listing', 'search_markup']))->toBeTrue()
+        ->and(DB::table(TABLE)->sole())->video_id->toBe('vid-1')->title->toBe('Tying a bowline')->search_listing->toBeNull();
+});
+
+it('says how to add the Search markup by hand after a no', function () {
+    fakeLakeview();
+    tableOfFirstVersion();
+
+    $this->artisan('lakeview-filament:setup')
+        ->expectsConfirmation(UPDATE_TABLE, 'no')
+        ->expectsOutputToContain('php artisan migrate')
+        ->expectsConfirmation(ALLOW_PANEL, 'no')
+        ->assertSuccessful();
+
+    expect(Schema::hasColumn(TABLE, 'search_markup'))->toBeFalse();
 });
 
 it('only checks and reports without a person at the terminal', function () {

@@ -299,9 +299,11 @@ const server = createServer(async (request, response) => {
         return answerLakeview(request, response, route, new URLSearchParams(query), body)
     }
     if (/^\/embed\/[^/]+$/.test(path)) {
+        // It names the time it starts at, so that a test can see what reached the player.
+        const start = Number.parseInt(new URLSearchParams(query).get('start') ?? '0', 10)
         return response
             .writeHead(200, { 'Content-Type': 'text/html' })
-            .end('<p>The Lakeview player</p>')
+            .end(`<p>The Lakeview player, from second ${start}</p>`)
     }
     if (/^\/embed\/[^/]+\/poster$/.test(path)) {
         return response

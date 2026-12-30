@@ -7,6 +7,7 @@ namespace Lakeview\Filament;
 use Filament\Support\Assets\AlpineComponent;
 use Filament\Support\Assets\Css;
 use Filament\Support\Facades\FilamentAsset;
+use Illuminate\Support\Facades\Blade;
 use Lakeview\Filament\Commands\SetupCommand;
 use Lakeview\Filament\Forms\PageNotes;
 use Lakeview\Filament\Library\VideoLibrary;
@@ -24,7 +25,10 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
             ->name('lakeview-filament')
             ->hasConfigFile()
             ->hasViews()
-            ->hasMigration('create_lakeview_status_copies_table')
+            ->hasMigrations([
+                '2026_12_28_000000_create_lakeview_status_copies_table',
+                '2026_12_30_000000_add_search_markup_to_lakeview_status_copies_table',
+            ])
             ->hasCommand(SetupCommand::class);
     }
 
@@ -39,6 +43,9 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
     public function packageBooted(): void
     {
         PageNotes::register();
+
+        // `<x-lakeview::video :id="..." />` on a public page.
+        Blade::componentNamespace('Lakeview\\Filament\\View\\Components', 'lakeview');
 
         FilamentAsset::register([
             AlpineComponent::make('video-field', __DIR__.'/../dist/video-field.js'),

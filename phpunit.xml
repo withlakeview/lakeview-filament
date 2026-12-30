@@ -8,6 +8,9 @@
         <testsuite name="Livewire">
             <directory>tests/Livewire</directory>
         </testsuite>
+        <testsuite name="Page">
+            <directory>tests/Page</directory>
+        </testsuite>
         <testsuite name="Browser">
             <directory>tests/Browser</directory>
         </testsuite>

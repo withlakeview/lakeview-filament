@@ -7,12 +7,14 @@ namespace Lakeview\Filament\Library;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use JsonException;
 use Lakeview\Sdk\Data\UploadSessionCompletedPartsData;
 use Lakeview\Sdk\Data\UploadSessionData;
 use Lakeview\Sdk\Data\UploadSessionPresignedUrlsData;
 use Lakeview\Sdk\Data\VideoData;
+use Lakeview\Sdk\Data\VideoSearchMarkupKeyMomentsData;
 use Lakeview\Sdk\Lakeview;
 use Lakeview\Sdk\LakeviewConnector;
 use Lakeview\Sdk\LakeviewException;
@@ -25,6 +27,8 @@ use Saloon\Http\PendingRequest;
 use Saloon\Http\Response;
 use TypeError;
 
+use function Illuminate\Support\defer;
+
 /**
  * Every call to Lakeview for a form or a table, and the rules for them. It does not know Filament, so that a
  * package for another panel can use it too.
@@ -36,6 +40,8 @@ use TypeError;
  *
  * @phpstan-type LocalFile array{name: string, size: int, lastChanged: ?int}
  * @phpstan-type MissingParts array{partSize: int, parts: list<array{number: int, url: string}>}
+ *
+ * @phpstan-import-type SearchMarkup from StatusCopy
  */
 final readonly class VideoLibrary
 {
@@ -52,11 +58,14 @@ final readonly class VideoLibrary
     /** How many Videos one load of a table asks for. */
     private const int CHECKED_AT_ONCE = 10;
 
+    /** After this time, a public page asks Lakeview again, also for a Video that is ready. */
+    private const int PAGE_COPY_HOURS = 12;
+
     /** How many letters Lakeview takes in a title, and in a search for one. */
     private const int LONGEST_TITLE = 255;
 
-    /** The last title and length stay. */
-    private const array MISSING_VALUES = ['status' => StatusCopy::MISSING, 'poster_url' => null];
+    /** The last title, length and shape stay. A Video that is gone is not in search results. */
+    private const array MISSING_VALUES = ['status' => StatusCopy::MISSING, 'poster_url' => null, 'search_listing' => false, 'search_markup' => null];
 
     public function __construct(
         private Lakeview $lakeview,
@@ -323,7 +332,8 @@ final readonly class VideoLibrary
                 continue;
             }
 
-            $copy = $known[$videoId] ?? new StatusCopy(['video_id' => (string) $videoId, 'title' => null, 'duration' => null]);
+            // One upsert writes all copies, so each one needs every column.
+            $copy = $known[$videoId] ?? new StatusCopy(['video_id' => (string) $videoId, 'title' => null, 'duration' => null, 'width' => null, 'height' => null]);
             $checked[] = $copy->fill([...$values, 'checked_at' => now()]);
         }
 
@@ -432,6 +442,49 @@ final readonly class VideoLibrary
         }
     }
 
+    /** The address of Lakeview's player for this Video, for an iframe. */
+    public function embedUrl(string $videoId): string
+    {
+        return "{$this->playerUrl}/embed/".rawurlencode($videoId);
+    }
+
+    /**
+     * The Status Copy for a page that everyone can open. The page never waits for Lakeview: when
+     * there is no copy, or it is old, Lakeview is asked after the page is sent, at most once a
+     * minute for each Video. The table and the form ask only for the Videos that can change, so
+     * this is how a page learns that someone turned "Show in search results" on or off.
+     */
+    public function lastKnownForPage(string $videoId): ?StatusCopy
+    {
+        if (! self::canBeId($videoId)) {
+            return null;
+        }
+
+        $copy = $this->lastKnown($videoId);
+        $isOld = $copy === null || $copy->search_listing === null || $copy->checked_at->lt(now()->subHours(self::PAGE_COPY_HOURS));
+        $check = "lakeview-filament:page-check:{$videoId}";
+
+        if ($isOld && Cache::add($check, true, 60)) {
+            defer(fn () => $this->checkForPage($videoId), $check);
+        }
+
+        return $copy;
+    }
+
+    /** Nobody waits for this answer. It reports only a broken setup, and the next try repairs the rest. */
+    private function checkForPage(string $videoId): void
+    {
+        try {
+            $this->check($videoId);
+        } catch (LakeviewException $exception) {
+            $fault = BrokenSetup::tryFrom($exception);
+
+            if ($fault !== null) {
+                report($fault);
+            }
+        }
+    }
+
     /**
      * The Status Copies of many Videos, without a call to Lakeview. A Video without one is not
      * in the answer.
@@ -499,15 +552,29 @@ final readonly class VideoLibrary
         return $this->write($video->id, $this->valuesOf($video));
     }
 
-    /** @return array{status: string, title: ?string, duration: ?int, poster_url: ?string} */
+    /** @return array{status: string, title: string, duration: ?int, poster_url: ?string, width: ?int, height: ?int, search_listing: bool, search_markup: ?SearchMarkup} */
     private function valuesOf(VideoData $video): array
     {
+        $markup = $video->searchMarkup;
+
         return [
             'status' => $video->status,
             'title' => $video->title,
             'duration' => $video->duration,
             // The address in the answer can stop working. This one lasts.
-            'poster_url' => $video->thumbnailUrl === null ? null : "{$this->playerUrl}/embed/{$video->id}/poster",
+            'poster_url' => $video->thumbnailUrl === null ? null : $this->embedUrl($video->id).'/poster',
+            'width' => $video->resolutionWidth,
+            'height' => $video->resolutionHeight,
+            'search_listing' => $video->searchListing,
+            // In the form of the API, so that the copy reads as Lakeview's documentation says.
+            'search_markup' => $markup === null ? null : [
+                'video_object' => $markup->videoObject,
+                'key_moments' => array_map(static fn (VideoSearchMarkupKeyMomentsData $moment): array => [
+                    'name' => $moment->name,
+                    'start_offset' => $moment->startOffset,
+                    'end_offset' => $moment->endOffset,
+                ], $markup->keyMoments),
+            ],
         ];
     }
 
