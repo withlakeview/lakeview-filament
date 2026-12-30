@@ -218,7 +218,7 @@ $copy = StatusCopy::find($lesson->video_id);
 | Field | What it holds |
 | --- | --- |
 | `search_listing` | `true` when the switch **Show in search results** is on. `null` until the copy is checked after you add the migration. |
-| `search_markup['video_object']` | The schema.org `VideoObject`: `name`, `description` (only when there is one), `thumbnailUrl`, `uploadDate`, `duration` (only when it is known, for example `PT4M13S`) and `embedUrl`. `null` when the switch is off or the Video cannot play. |
+| `search_markup['video_object']` | The schema.org `VideoObject`: `name`, `description` (only when there is one), `thumbnailUrl`, `uploadDate`, `duration` (only when it is known, for example `PT4M13S`), `embedUrl` and `contentUrl`. `contentUrl` is the Video's Search file address: only Google's crawler can fetch it. `null` when the switch is off or the Video cannot play. |
 | `search_markup['key_moments']` | A list of `name`, `start_offset` and `end_offset`, in seconds. It can be empty. |
 | `title`, `duration`, `poster_url`, `width`, `height` | The title, the length in seconds, the poster, and the size of the Video. |
 | `checked_at` | When the copy was last checked with Lakeview. |
