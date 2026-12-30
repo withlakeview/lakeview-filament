@@ -276,9 +276,10 @@ it('works without the table of the Status Copy, and tells the developer how to a
 it('publishes the migration of the Status Copy', function () {
     $files = ServiceProvider::pathsToPublish(LakeviewFilamentServiceProvider::class, 'lakeview-filament-migrations');
 
-    expect($files)->toHaveCount(1)
+    expect($files)->toHaveCount(2)
         ->and(array_key_first($files))->toBeFile()
-        ->and(array_first($files))->toEndWith('_create_lakeview_status_copies_table.php');
+        ->and(array_values($files)[0])->toEndWith('_create_lakeview_status_copies_table.php')
+        ->and(array_values($files)[1])->toEndWith('_add_search_markup_to_lakeview_status_copies_table.php');
 });
 
 it('says that the setup is broken when the token has a line break, and never shows the token', function () {

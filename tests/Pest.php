@@ -18,7 +18,7 @@ const NOT_FINISHED = "The upload didn't finish. Try it again.";
 const READY = ['vid-1' => [['status' => 'ready', 'title' => 'Tying a bowline', 'duration' => 238]]];
 const UNAVAILABLE = "Video uploads aren't available right now.";
 
-pest()->extend(TestCase::class)->in('Livewire');
+pest()->extend(TestCase::class)->in('Livewire', 'Page');
 pest()->extend(BrowserTestCase::class)->in('Browser');
 pest()->browser()->timeout(10_000);
 

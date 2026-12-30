@@ -8,7 +8,6 @@ use Filament\Facades\Filament;
 use Filament\Panel;
 use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
@@ -78,29 +77,37 @@ class SetupCommand extends Command
     private function addTable(): bool
     {
         try {
-            if ($this->hasTable()) {
+            if ($this->hasSearchMarkup()) {
                 $this->components->info('The table lakeview_status_copies is in your database.');
 
                 return true;
             }
 
-            $migration = $this->addMigration();
+            // The table of an earlier version needs only the migrations that came after it.
+            $isUpdate = $this->hasTable();
+            $migrations = $this->addMigrations();
+            $migrations = $isUpdate ? array_slice($migrations, 1) : $migrations;
+            $change = $isUpdate ? 'the columns for the Search markup to the table lakeview_status_copies' : 'the table lakeview_status_copies to your database';
 
-            if (! $this->agrees('Run this migration now? It adds the table lakeview_status_copies to your database.')) {
-                $this->components->warn('The table lakeview_status_copies is not in your database yet.');
+            foreach ($migrations as $migration) {
+                $this->components->info('The migration is in your application: database/migrations/'.basename($migration));
+            }
+
+            if (! $this->agrees('Run this migration now? It adds '.$change.'.')) {
+                $this->components->warn("This command did not add {$change}.");
                 $this->line('  To add it, run: php artisan migrate');
 
                 return true;
             }
 
-            // Only this migration: the application can have others that wait.
-            $this->call('migrate', ['--path' => $migration, '--realpath' => true]);
+            // Only these migrations: the application can have others that wait.
+            $this->call('migrate', ['--path' => $migrations, '--realpath' => true]);
 
-            if ($this->hasTable()) {
+            if ($this->hasSearchMarkup()) {
                 return true;
             }
 
-            $this->components->error('The table lakeview_status_copies was not added.');
+            $this->components->error("This command could not add {$change}.");
             $this->line('  To add it, run: php artisan migrate');
         } catch (QueryException $exception) {
             $this->components->error("The database gave an error: {$exception->getMessage()}");
@@ -122,18 +129,27 @@ class SetupCommand extends Command
         return Schema::hasTable((new StatusCopy)->getTable());
     }
 
-    /** @return string The path of the migration in the application. It can be there from an earlier run. */
-    private function addMigration(): string
+    /** @phpstan-impure The migration changes the answer. The newest migration adds this column. */
+    private function hasSearchMarkup(): bool
     {
-        $path = (string) Arr::first(ServiceProvider::pathsToPublish(LakeviewFilamentServiceProvider::class, LakeviewFilamentServiceProvider::MIGRATIONS));
+        return Schema::hasColumn((new StatusCopy)->getTable(), 'search_markup');
+    }
 
-        if (! File::exists($path)) {
+    /**
+     * Publishes the migrations that the application does not have yet. A migration that is there
+     * from an earlier version or an earlier run keeps its name.
+     *
+     * @return list<string> The paths of all migrations of the package in the application, oldest first.
+     */
+    private function addMigrations(): array
+    {
+        $paths = array_values(ServiceProvider::pathsToPublish(LakeviewFilamentServiceProvider::class, LakeviewFilamentServiceProvider::MIGRATIONS));
+
+        if (array_filter($paths, static fn (string $path): bool => ! File::exists($path)) !== []) {
             $this->callSilently('vendor:publish', ['--tag' => LakeviewFilamentServiceProvider::MIGRATIONS]);
         }
 
-        $this->components->info('The migration is in your application: database/migrations/'.basename($path));
-
-        return $path;
+        return $paths;
     }
 
     private function allowPanels(LakeviewAccount $account): bool

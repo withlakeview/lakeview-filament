@@ -1,6 +1,6 @@
 # Lakeview for Filament
 
-A Filament form field and table column that connect a record in a developer's application to a **Video** in Lakeview. Video, Source, Folder and Upload Session mean what Lakeview's own glossary says.
+A Filament form field and table column that connect a record in a developer's application to a **Video** in Lakeview. Video, Source, Folder, Upload Session, Search listing and Search markup mean what Lakeview's own glossary says.
 
 ## Language
 
@@ -17,7 +17,7 @@ A **Video** that an editor uploaded in a form that was never saved. It stays in 
 _Avoid_: Orphan, temporary upload
 
 **Status Copy**:
-The application's own record of the last known status and poster of an **Attached Video**. Lakeview's status is the true one, and the copy can be slightly out of date.
+The application's own record of the last known status, poster and Search markup of an **Attached Video**. Lakeview's status is the true one, and the copy can be slightly out of date.
 _Avoid_: Cache, sync
 
 **Unfinished Upload**:

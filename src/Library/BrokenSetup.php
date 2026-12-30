@@ -33,11 +33,11 @@ final class BrokenSetup extends RuntimeException
         return new self($message, previous: $exception);
     }
 
-    /** @param  string  $fix  The command that adds the table. */
+    /** @param  string  $fix  The command that adds the table and its columns. */
     public static function noTable(QueryException $exception, string $fix): self
     {
         return new self(
-            "The Status Copy of a Video could not be read or written. If its table is missing, run: {$fix}",
+            "The Status Copy of a Video could not be read or written. If its table or a column is missing, run: {$fix}",
             previous: $exception,
         );
     }

@@ -15,7 +15,13 @@ use Illuminate\Support\Carbon;
  * @property ?string $title
  * @property ?int $duration In seconds.
  * @property ?string $poster_url An address that lasts and needs no token. Null while there is no poster.
+ * @property ?int $width In pixels. Null until Lakeview knows the shape of the picture.
+ * @property ?int $height In pixels.
+ * @property ?bool $search_listing The switch "Show in search results" in Lakeview. Null when the copy is from before this column.
+ * @property ?SearchMarkup $search_markup As Lakeview gives it. Null when the Video is not listed or cannot play.
  * @property Carbon $checked_at
+ *
+ * @phpstan-type SearchMarkup array{video_object: array<string, mixed>, key_moments: list<array{name: string, start_offset: int, end_offset: int}>}
  */
 class StatusCopy extends Model
 {
@@ -72,6 +78,13 @@ class StatusCopy extends Model
 
     protected function casts(): array
     {
-        return ['duration' => 'integer', 'checked_at' => 'datetime'];
+        return [
+            'duration' => 'integer',
+            'width' => 'integer',
+            'height' => 'integer',
+            'search_listing' => 'boolean',
+            'search_markup' => 'array',
+            'checked_at' => 'datetime',
+        ];
     }
 }

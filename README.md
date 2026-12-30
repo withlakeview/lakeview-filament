@@ -96,7 +96,7 @@ The command checks your token and adds the migration of this package to your app
 ### Do the same steps by hand
 
 1. Give the token the abilities `videos:read`, `videos:write`, `uploads:read` and `uploads:write`.
-2. Add the table `lakeview_status_copies`. It holds the last known status and poster of each Video, so that your tables open quickly.
+2. Add the table `lakeview_status_copies`. It holds the last known status, poster and Search markup of each Video, so that your tables and pages open quickly.
 
    ```sh
    php artisan vendor:publish --tag=lakeview-filament-migrations
@@ -104,6 +104,17 @@ The command checks your token and adds the migration of this package to your app
    ```
 
 3. In Lakeview, open **Settings**, then **Embed origins**, and add the address of your panel, for example `https://example.com`. The player works only on the addresses in this list. `http://localhost:8000` and `http://127.0.0.1:8000` are two addresses.
+
+### When you update the package
+
+A new version can bring a new migration, for example the columns for the Search markup. Run `php artisan lakeview-filament:setup` again. Or add it by hand:
+
+```sh
+php artisan vendor:publish --tag=lakeview-filament-migrations
+php artisan migrate
+```
+
+The migrations that your application already has keep their names, and the Status Copies in the table stay. Until you run the migration, your pages show the player without the Search markup, and the log says what to do.
 
 ### When you deploy
 
@@ -176,22 +187,43 @@ A Video that was ready is not checked again in the table. So if somebody deletes
 
 ## Show the Video on your site
 
-Put Lakeview's player on your public page. This is a Blade example for a lesson:
+Put Lakeview's player on your public page with the Blade component. This is the page of a lesson:
 
 ```blade
-@if ($lesson->video_id)
-    <iframe
-        src="{{ config('lakeview-filament.player_url') }}/embed/{{ $lesson->video_id }}"
-        title="{{ $lesson->title }}"
-        style="width: 100%; aspect-ratio: 16 / 9; border: 0"
-        loading="lazy"
-        allow="autoplay; fullscreen; picture-in-picture"
-        allowfullscreen
-    ></iframe>
-@endif
+<h1>{{ $lesson->title }}</h1>
+
+<x-lakeview::video :id="$lesson->video_id" :title="$lesson->title" />
 ```
 
-Until the Video is ready, the player says that it is still processing. Allow the address of this page in Lakeview too, if it is not the address of your panel.
+The component prints Lakeview's player, in the shape of the Video. It prints nothing when the ID is empty. Other attributes, such as `class`, go on the player. Until the Video is ready, the player says that it is still processing. Allow the address of this page in Lakeview too, if it is not the address of your panel.
+
+### Search results
+
+In Lakeview, the switch **Show in search results** on the Video decides if your page tells search engines about it. When the switch is on and the Video can play, the component also prints the Search markup: a `VideoObject` in JSON-LD, with a `Clip` for each key moment. Otherwise it prints only the player.
+
+The link of a key moment is the address of your page with `lakeview_t`, the start of the moment in seconds, for example `https://example.com/lessons/7?lakeview_t=90`. The component keeps the other parameters of the address. On an address with `lakeview_t`, the player starts at that time.
+
+The component never waits for Lakeview. It uses the Status Copy, and when that copy is missing or older than 12 hours, it asks Lakeview after the page is sent. So the first visit after a change in Lakeview can still show the earlier Search markup.
+
+### Your own video sitemap
+
+The Status Copy has the fields for a video sitemap. It is in your database, so a sitemap needs no call to Lakeview:
+
+```php
+use Lakeview\Filament\Library\StatusCopy;
+
+$copy = StatusCopy::find($lesson->video_id);
+```
+
+| Field | What it holds |
+| --- | --- |
+| `search_listing` | `true` when the switch **Show in search results** is on. `null` until the copy is checked after you add the migration. |
+| `search_markup['video_object']` | The schema.org `VideoObject`: `name`, `description` (only when there is one), `thumbnailUrl`, `uploadDate`, `duration` (only when it is known, for example `PT4M13S`) and `embedUrl`. `null` when the switch is off or the Video cannot play. |
+| `search_markup['key_moments']` | A list of `name`, `start_offset` and `end_offset`, in seconds. It can be empty. |
+| `title`, `duration`, `poster_url`, `width`, `height` | The title, the length in seconds, the poster, and the size of the Video. |
+| `checked_at` | When the copy was last checked with Lakeview. |
+
+Put a Video in your sitemap only when `search_markup` is not `null`, and use the address of your page for it.
 
 ## Test your form
 
@@ -225,6 +257,8 @@ public function test_an_editor_adds_a_video_to_a_lesson(): void
             'tags' => [],
             'custom_fields' => [],
             'not_matching_fields' => [],
+            'search_listing' => false,
+            'search_markup' => null,
             'created_at' => '2026-01-01T00:00:00Z',
             'updated_at' => '2026-01-01T00:00:00Z',
         ],
@@ -273,6 +307,7 @@ npx playwright install chromium --only-shell
 | --- | --- |
 | `composer test` | Runs all tests. |
 | `composer test -- tests/Livewire` | Runs the form tests. `Saloon::fake()` answers for Lakeview. |
+| `composer test -- tests/Page` | Runs the tests of the public page, with the Blade component. `Saloon::fake()` answers for Lakeview. |
 | `composer test -- tests/Browser` | Runs the tests in a real browser. `tests/Support/stand-in.mjs` answers for Lakeview and its storage. |
 | `composer check` | Checks the format and the types, and checks that `dist` is up to date. |
 | `composer format` | Formats the PHP, the JavaScript and the CSS. |
@@ -311,7 +346,7 @@ composer demo:build
 composer demo -- --port=8000
 ```
 
-Open `/admin` on the address that it prints. Sign in as `editor@example.com`, or as `viewer@example.com` to see what a person who can only view gets. The password is `password`.
+Open `/admin` on the address that it prints, and `/lessons/1` for the public page of the first lesson, with the component, after you add a Video to it. Sign in as `editor@example.com`, or as `viewer@example.com` to see what a person who can only view gets. The password is `password`.
 
 The demo works with the Lakeview account of your token, so a Video that you upload there is a real one. The player works only on a site that your Team in Lakeview allows, for example `http://localhost:8000`.
 
