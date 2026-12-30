@@ -5,6 +5,8 @@ declare(strict_types=1);
 use Lakeview\Filament\Library\StatusCopy;
 use Lakeview\Filament\Tests\Support\StandIn;
 use Lakeview\Sdk\Lakeview;
+use Pest\Browser\Execution;
+use Pest\Browser\Playwright\Playwright;
 use Workbench\App\Models\Lesson;
 
 /** Makes a lesson for each Video, with a Status Copy that says "processing". */
@@ -26,6 +28,23 @@ function failedVideos(int $count): array
 function callsForVideos(StandIn $standIn): array
 {
     return array_values(array_filter($standIn->calls(), fn (string $call) => $call === 'GET /videos/:id'));
+}
+
+/**
+ * Waits until the stand-in has this number of checks of a Video, for as long as the assertions
+ * of a page wait. The panel of a test runs in the process of the test, so a call that the page
+ * starts after it shows gets to Lakeview only while the test waits.
+ */
+function expectChecks(StandIn $standIn, int $count): void
+{
+    $end = microtime(true) + Playwright::timeout() / 1000;
+
+    // Each look at the stand-in uses a new connection, so the test looks 10 times a second.
+    while (count(callsForVideos($standIn)) < $count && microtime(true) < $end) {
+        Execution::instance()->wait(0.1);
+    }
+
+    expect(callsForVideos($standIn))->toHaveCount($count);
 }
 
 it('changes the labels by itself after the table shows, and a click opens the lesson', function () {
@@ -51,10 +70,10 @@ it('checks the Videos of the next page when I go there', function () {
     lessonsInProcess(1, 12);
 
     $page = visit('/admin/lessons')->assertSee('Lesson 10')->assertSee('Failed')->assertDontSee('Processing');
-    expect(callsForVideos($this->standIn))->toHaveCount(10);
+    expectChecks($this->standIn, 10);
 
     $page->click('.fi-pagination-items [rel="next"]')->assertSee('Lesson 12')->assertSee('Failed')->assertDontSee('Processing');
-    expect(callsForVideos($this->standIn))->toHaveCount(12);
+    expectChecks($this->standIn, 12);
 });
 
 it('asks for all Videos at the same time, and gives up on a slow Lakeview', function () {
@@ -75,7 +94,7 @@ it('asks for all Videos at the same time, and gives up on a slow Lakeview', func
     // Lakeview needs 20 seconds to answer. The limit leaves time for a busy computer.
     expect(microtime(true) - $start)->toBeGreaterThan(4)->toBeLessThan(15);
     // The table asks once for each of its 10 Videos, and the page of the lesson asks once for its own.
-    expect(callsForVideos($this->standIn))->toHaveCount(11);
+    expectChecks($this->standIn, 11);
 });
 
 it('opens and works when Lakeview cannot be reached', function () {
