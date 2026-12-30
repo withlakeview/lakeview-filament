@@ -1,6 +1,6 @@
 # Lakeview for Filament
 
-A Filament form field and table column that connect a record in a developer's application to a **Video** in Lakeview. Video, Source, Folder, Upload Session, Search listing and Search markup mean what Lakeview's own glossary says.
+A Filament form field and table column that connect a record in a developer's application to a **Video** in Lakeview. These terms mean what Lakeview's own glossary says under the same names: **Video**, **Source**, **Folder**, **Upload Session**, **Search listing** (the switch "Show in search results", `search_listing` in the API) and **Search markup** (`search_markup` in the API).
 
 ## Language
 

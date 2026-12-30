@@ -83,32 +83,34 @@ class SetupCommand extends Command
                 return true;
             }
 
-            // The table of an earlier version needs only the migrations that came after it.
             $isUpdate = $this->hasTable();
+            $question = $isUpdate
+                ? 'Run the migrations that your database does not have yet? They update the table lakeview_status_copies.'
+                : 'Run this migration now? It adds the table lakeview_status_copies to your database.';
+            $change = $isUpdate ? 'update the table lakeview_status_copies' : 'add the table lakeview_status_copies to your database';
             $migrations = $this->addMigrations();
-            $migrations = $isUpdate ? array_slice($migrations, 1) : $migrations;
-            $change = $isUpdate ? 'the columns for the Search markup to the table lakeview_status_copies' : 'the table lakeview_status_copies to your database';
 
             foreach ($migrations as $migration) {
                 $this->components->info('The migration is in your application: database/migrations/'.basename($migration));
             }
 
-            if (! $this->agrees('Run this migration now? It adds '.$change.'.')) {
-                $this->components->warn("This command did not add {$change}.");
-                $this->line('  To add it, run: php artisan migrate');
+            if (! $this->agrees($question)) {
+                $this->components->warn("This command did not {$change}.");
+                $this->line('  To do it, run: php artisan migrate');
 
                 return true;
             }
 
-            // Only these migrations: the application can have others that wait.
+            // Only the migrations of the package: the application can have others that wait.
+            // A migration that the database has from an earlier version does not run again.
             $this->call('migrate', ['--path' => $migrations, '--realpath' => true]);
 
             if ($this->hasSearchMarkup()) {
                 return true;
             }
 
-            $this->components->error("This command could not add {$change}.");
-            $this->line('  To add it, run: php artisan migrate');
+            $this->components->error("This command could not {$change}.");
+            $this->line('  To do it, run: php artisan migrate');
         } catch (QueryException $exception) {
             $this->components->error("The database gave an error: {$exception->getMessage()}");
             $this->line('  Repair this, and run this command again.');

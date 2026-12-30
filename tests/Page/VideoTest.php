@@ -2,9 +2,7 @@
 
 declare(strict_types=1);
 
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
-use Illuminate\Support\Facades\Schema;
 use Lakeview\Filament\Library\BrokenSetup;
 use Lakeview\Filament\Library\StatusCopy;
 use Lakeview\Filament\Library\VideoLibrary;
@@ -60,7 +58,7 @@ function jsonLdOf(string $html): array
     return array_map(static fn (string $json): array => json_decode($json, true, flags: JSON_THROW_ON_ERROR), $blocks[1]);
 }
 
-it('prints the player and the Search markup of a listed Video, with a Clip for each key moment', function () {
+it('prints the player and the Search markup of a listed Video, with a Clip for each key moment that links without the visitor\'s query', function () {
     knownVideo(listedVideo());
     $lesson = Lesson::factory()->create(['video_id' => 'vid-1']);
 
@@ -73,14 +71,14 @@ it('prints the player and the Search markup of a listed Video, with a Clip for e
                 'name' => 'The loop',
                 'startOffset' => 0,
                 'endOffset' => 90,
-                'url' => "http://localhost/lessons/{$lesson->getKey()}?ref=mail&lakeview_t=0",
+                'url' => "http://localhost/lessons/{$lesson->getKey()}?lakeview_t=0",
             ],
             [
                 '@type' => 'Clip',
                 'name' => 'The rabbit',
                 'startOffset' => 90,
                 'endOffset' => 253,
-                'url' => "http://localhost/lessons/{$lesson->getKey()}?ref=mail&lakeview_t=90",
+                'url' => "http://localhost/lessons/{$lesson->getKey()}?lakeview_t=90",
             ],
         ]]]);
 });
@@ -93,19 +91,6 @@ it('prints only the player for a Video that is not listed', function () {
 
     expect($html)->toContain('src="https://player.invalid/embed/vid-1"')
         ->and(jsonLdOf($html))->toBe([]);
-});
-
-it('prints only the player for a Video without a Status Copy, and asks Lakeview after the page is sent', function () {
-    Saloon::fake([GetRequest::class => Lakeview::video('vid-1', listedVideo())]);
-    $lesson = Lesson::factory()->create(['video_id' => 'vid-1']);
-
-    $first = $this->get("/lessons/{$lesson->getKey()}")->assertOk()->getContent();
-    $second = $this->get("/lessons/{$lesson->getKey()}")->assertOk()->getContent();
-
-    expect($first)->toContain('src="https://player.invalid/embed/vid-1"')
-        ->and(jsonLdOf($first))->toBe([])
-        ->and(jsonLdOf($second)[0]['name'])->toBe('Tying a bowline');
-    Saloon::assertSentCount(1);
 });
 
 it('writes the Search markup so that a title cannot end the script element', function () {
@@ -135,16 +120,22 @@ it('starts the player at the time in the address of the page', function (string 
     ['?t=90', 'https://player.invalid/embed/vid-1'],
 ]);
 
-it('asks Lakeview again after the page is sent, when the Status Copy is old', function (array $copy) {
-    StatusCopy::create(['video_id' => 'vid-1', 'status' => 'ready', 'title' => 'Tying a bowline', ...$copy]);
+it('prints only the player, and asks Lakeview after the page is sent, when the Status Copy is missing or old', function (?array $copy) {
+    if ($copy !== null) {
+        StatusCopy::create(['video_id' => 'vid-1', 'status' => 'ready', 'title' => 'Tying a bowline', ...$copy]);
+    }
     Saloon::fake([GetRequest::class => Lakeview::video('vid-1', listedVideo())]);
     $lesson = Lesson::factory()->create(['video_id' => 'vid-1']);
 
     $first = $this->get("/lessons/{$lesson->getKey()}")->assertOk()->getContent();
     $second = $this->get("/lessons/{$lesson->getKey()}")->assertOk()->getContent();
 
-    expect(jsonLdOf($first))->toBe([])->and(jsonLdOf($second))->toHaveCount(1);
+    expect($first)->toContain('src="https://player.invalid/embed/vid-1"')
+        ->and(jsonLdOf($first))->toBe([])
+        ->and(jsonLdOf($second)[0]['name'])->toBe('Tying a bowline');
+    Saloon::assertSentCount(1);
 })->with([
+    'no copy' => [null],
     'from before the Search markup' => [['checked_at' => now(), 'search_listing' => null]],
     'checked 13 hours ago' => [['checked_at' => now()->subHours(13), 'search_listing' => false]],
 ]);
@@ -160,6 +151,7 @@ it('does not ask Lakeview for a Status Copy of the last 12 hours', function () {
 });
 
 it('asks a Lakeview that does not answer at most once a minute for a Video', function () {
+    $this->freezeTime();
     Saloon::fake([GetRequest::class => Lakeview::error(503, 'service_unavailable')]);
     $lesson = Lesson::factory()->create(['video_id' => 'vid-1']);
 
@@ -192,9 +184,7 @@ it('gives the player the shape of the Video', function (array $size, string $rat
 
 it('shows the player on a site that did not run the new migration yet, and says how to add it', function () {
     Exceptions::fake();
-    Schema::drop('lakeview_status_copies');
-    (require __DIR__.'/../../database/migrations/2026_12_28_000000_create_lakeview_status_copies_table.php')->up();
-    DB::table('lakeview_status_copies')->insert(['video_id' => 'vid-1', 'status' => 'ready', 'title' => 'Tying a bowline', 'checked_at' => now()]);
+    tableOfFirstVersion();
     Saloon::fake([GetRequest::class => Lakeview::video('vid-1', listedVideo())]);
     $lesson = Lesson::factory()->create(['video_id' => 'vid-1']);
 

@@ -19,21 +19,13 @@ use Saloon\Laravel\Facades\Saloon;
 
 const TABLE = 'lakeview_status_copies';
 const RUN_MIGRATION = 'Run this migration now? It adds the table lakeview_status_copies to your database.';
-const ADD_SEARCH_MARKUP = 'Run this migration now? It adds the columns for the Search markup to the table lakeview_status_copies.';
+const UPDATE_TABLE = 'Run the migrations that your database does not have yet? They update the table lakeview_status_copies.';
 const ALLOW_PANEL = 'Allow https://panel.example.com in Lakeview? The player then works on this site for all Videos of your Team.';
 
 /** @return list<string> The copies of the migrations in the application. */
 function addedMigrations(): array
 {
     return File::glob(database_path('migrations/*_lakeview_status_copies_table.php'));
-}
-
-/** Makes the table as the first version of the package did, with one Status Copy in it. */
-function tableOfFirstVersion(): void
-{
-    Schema::drop(TABLE);
-    (require __DIR__.'/../../database/migrations/2026_12_28_000000_create_lakeview_status_copies_table.php')->up();
-    DB::table(TABLE)->insert(['video_id' => 'vid-1', 'status' => 'ready', 'title' => 'Tying a bowline', 'checked_at' => now()]);
 }
 
 /** @param  array<class-string, MockResponse>  $answers */
@@ -246,13 +238,14 @@ it('does not add the migration when the table is there', function () {
 it('adds the Search markup to the table of an earlier version, and keeps its Status Copies', function () {
     fakeLakeview();
     tableOfFirstVersion();
-    // The application has the migration of the first version already. The package found it when it started.
+    // The application has the migration of the first version already, and ran it. The package found it when it started.
     [$firstMigration] = array_values(ServiceProvider::pathsToPublish(LakeviewFilamentServiceProvider::class, LakeviewFilamentServiceProvider::MIGRATIONS));
     File::copy(__DIR__.'/../../database/migrations/2026_12_28_000000_create_lakeview_status_copies_table.php', $firstMigration);
+    DB::table('migrations')->insert(['migration' => basename($firstMigration, '.php'), 'batch' => 1]);
 
     $this->artisan('lakeview-filament:setup')
         ->expectsOutputToContain('_add_search_markup_to_lakeview_status_copies_table.php')
-        ->expectsConfirmation(ADD_SEARCH_MARKUP, 'yes')
+        ->expectsConfirmation(UPDATE_TABLE, 'yes')
         ->expectsConfirmation(ALLOW_PANEL, 'no')
         ->assertSuccessful();
 
@@ -267,7 +260,7 @@ it('says how to add the Search markup by hand after a no', function () {
     tableOfFirstVersion();
 
     $this->artisan('lakeview-filament:setup')
-        ->expectsConfirmation(ADD_SEARCH_MARKUP, 'no')
+        ->expectsConfirmation(UPDATE_TABLE, 'no')
         ->expectsOutputToContain('php artisan migrate')
         ->expectsConfirmation(ALLOW_PANEL, 'no')
         ->assertSuccessful();

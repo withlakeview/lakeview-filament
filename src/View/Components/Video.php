@@ -24,11 +24,11 @@ class Video extends Component
 
     public function __construct(
         private readonly Request $request,
-        VideoLibrary $library,
+        private readonly VideoLibrary $library,
         public readonly ?string $id = null,
         public readonly ?string $title = null,
     ) {
-        $this->copy = $this->id === null || $this->id === '' ? null : $library->lastKnownForPage($this->id);
+        $this->copy = $this->shouldRender() ? $library->lastKnownForPage((string) $this->id) : null;
     }
 
     public function shouldRender(): bool
@@ -39,7 +39,7 @@ class Video extends Component
     /** The Embed address. It starts the player at the time in the page's address, for a key moment. */
     public function embedUrl(): string
     {
-        $url = rtrim((string) config('lakeview-filament.player_url'), '/').'/embed/'.rawurlencode((string) $this->id);
+        $url = $this->library->embedUrl((string) $this->id);
         $start = filter_var($this->request->query(self::TIME), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 
         return $start === false ? $url : "{$url}?start={$start}";
@@ -56,7 +56,8 @@ class Video extends Component
 
     /**
      * The `VideoObject` as JSON-LD, with a `Clip` for each key moment, or null when the Video is
-     * not listed. The link of a Clip is this page with the time of the moment.
+     * not listed. The link of a Clip is the address of this page with only the time of the moment.
+     * The visitor's own query, such as `utm_source`, stays out, so that each visitor gets the same markup.
      */
     public function jsonLd(): ?string
     {
@@ -74,7 +75,7 @@ class Video extends Component
                 'name' => $moment['name'],
                 'startOffset' => $moment['start_offset'],
                 'endOffset' => $moment['end_offset'],
-                'url' => $this->request->fullUrlWithQuery([self::TIME => $moment['start_offset']]),
+                'url' => $this->request->url().'?'.http_build_query([self::TIME => $moment['start_offset']]),
             ];
         }
 

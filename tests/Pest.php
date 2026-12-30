@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Composer\InstalledVersions;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Lakeview\Filament\Tests\BrowserTestCase;
 use Lakeview\Filament\Tests\Support\StandIn;
 use Lakeview\Filament\Tests\TestCase;
@@ -41,6 +43,14 @@ function callField(Testable $page, string $method, array $arguments = [], string
     $page->call('callSchemaComponentMethod', $field, $method, $arguments);
 
     return $page->effects['returns'][0];
+}
+
+/** Makes the table as the first version of the package did, with one Status Copy in it, for vid-1. */
+function tableOfFirstVersion(): void
+{
+    Schema::drop('lakeview_status_copies');
+    (require __DIR__.'/../database/migrations/2026_12_28_000000_create_lakeview_status_copies_table.php')->up();
+    DB::table('lakeview_status_copies')->insert(['video_id' => 'vid-1', 'status' => 'ready', 'title' => 'Tying a bowline', 'checked_at' => now()]);
 }
 
 function editLesson(?Lesson $lesson = null): Testable

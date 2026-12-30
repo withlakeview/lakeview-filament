@@ -40,6 +40,8 @@ use function Illuminate\Support\defer;
  *
  * @phpstan-type LocalFile array{name: string, size: int, lastChanged: ?int}
  * @phpstan-type MissingParts array{partSize: int, parts: list<array{number: int, url: string}>}
+ *
+ * @phpstan-import-type SearchMarkup from StatusCopy
  */
 final readonly class VideoLibrary
 {
@@ -440,6 +442,12 @@ final readonly class VideoLibrary
         }
     }
 
+    /** The address of Lakeview's player for this Video, for an iframe. */
+    public function embedUrl(string $videoId): string
+    {
+        return "{$this->playerUrl}/embed/".rawurlencode($videoId);
+    }
+
     /**
      * The Status Copy for a page that everyone can open. The page never waits for Lakeview: when
      * there is no copy, or it is old, Lakeview is asked after the page is sent, at most once a
@@ -454,15 +462,16 @@ final readonly class VideoLibrary
 
         $copy = $this->lastKnown($videoId);
         $isOld = $copy === null || $copy->search_listing === null || $copy->checked_at->lt(now()->subHours(self::PAGE_COPY_HOURS));
+        $check = "lakeview-filament:page-check:{$videoId}";
 
-        if ($isOld && Cache::add("lakeview-filament:page-check:{$videoId}", true, 60)) {
-            defer(fn () => $this->checkForPage($videoId), "lakeview-filament:page-check:{$videoId}");
+        if ($isOld && Cache::add($check, true, 60)) {
+            defer(fn () => $this->checkForPage($videoId), $check);
         }
 
         return $copy;
     }
 
-    /** Nobody waits for this answer. A fault that the next try can repair is not reported. */
+    /** Nobody waits for this answer. It reports only a broken setup, and the next try repairs the rest. */
     private function checkForPage(string $videoId): void
     {
         try {
@@ -543,7 +552,7 @@ final readonly class VideoLibrary
         return $this->write($video->id, $this->valuesOf($video));
     }
 
-    /** @return array<string, mixed> The values for the Status Copy. */
+    /** @return array{status: string, title: string, duration: ?int, poster_url: ?string, width: ?int, height: ?int, search_listing: bool, search_markup: ?SearchMarkup} */
     private function valuesOf(VideoData $video): array
     {
         $markup = $video->searchMarkup;
@@ -553,7 +562,7 @@ final readonly class VideoLibrary
             'title' => $video->title,
             'duration' => $video->duration,
             // The address in the answer can stop working. This one lasts.
-            'poster_url' => $video->thumbnailUrl === null ? null : "{$this->playerUrl}/embed/{$video->id}/poster",
+            'poster_url' => $video->thumbnailUrl === null ? null : $this->embedUrl($video->id).'/poster',
             'width' => $video->resolutionWidth,
             'height' => $video->resolutionHeight,
             'search_listing' => $video->searchListing,
