@@ -231,6 +231,18 @@ it('asks Lakeview after the answer is sent when the Status Copy is missing or ol
     'listed, checked 13 hours ago' => [['checked_at' => now()->subHours(13), 'search_listing' => true, 'search_markup' => ['video_object' => VIDEO_OBJECT, 'key_moments' => []]], 1],
 ]);
 
+it('leaves out a page at the next request after a check finds the switch "Show in search results" off', function () {
+    knownVideos(['vid-1' => listedVideo()]);
+    Lesson::factory()->create(['video_id' => 'vid-1']);
+    registerLessons();
+    $this->travel(13)->hours();
+    $lakeview = Saloon::fake([GetRequest::class => Lakeview::video('vid-1', listedVideo(['search_listing' => false, 'search_markup' => null]))]);
+
+    expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toHaveCount(1);
+    $lakeview->assertSentCount(1);
+    expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toBe([]);
+});
+
 it('asks Lakeview about 50 Videos at most after one answer, those that waited longest first, and about the rest after the next', function () {
     $videos = [];
     foreach (range(1, 51) as $number) {
