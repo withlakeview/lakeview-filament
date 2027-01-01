@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Blade;
 use Lakeview\Filament\Commands\SetupCommand;
 use Lakeview\Filament\Forms\PageNotes;
 use Lakeview\Filament\Library\VideoLibrary;
+use Lakeview\Filament\Sitemap\VideoSitemap;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
 
@@ -29,6 +30,7 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
                 '2026_12_28_000000_create_lakeview_status_copies_table',
                 '2026_12_30_000000_add_search_markup_to_lakeview_status_copies_table',
             ])
+            ->hasRoute('web')
             ->hasCommand(SetupCommand::class);
     }
 
@@ -38,6 +40,10 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
             ->give(static fn (): string => rtrim((string) config('lakeview-filament.player_url'), '/'));
         $this->app->when(VideoLibrary::class)->needs('$howToAddTable')
             ->give('php artisan vendor:publish --tag='.self::MIGRATIONS.' && php artisan migrate');
+
+        // One list of Sitemap Pages for the application, which `VideoSitemap::pages()` adds to. A
+        // provider that Laravel registers before this one can have made it already.
+        $this->app->singletonIf(VideoSitemap::class);
     }
 
     public function packageBooted(): void

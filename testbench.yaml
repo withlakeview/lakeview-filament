@@ -3,6 +3,7 @@ laravel: '@testbench'
 providers:
   - Lakeview\Filament\LakeviewFilamentServiceProvider
   - Workbench\App\Providers\AdminPanelProvider
+  - Workbench\App\Providers\WorkbenchServiceProvider
 
 env:
   APP_NAME: "Lakeview demo"

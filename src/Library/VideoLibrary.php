@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lakeview\Filament\Library;
 
+use Closure;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Database\QueryException;
@@ -60,6 +61,12 @@ final readonly class VideoLibrary
 
     /** After this time, a public page asks Lakeview again, also for a Video that is ready. */
     private const int PAGE_COPY_HOURS = 12;
+
+    /** The name of the once-a-minute check of a Video for a page, in the cache. */
+    private const string PAGE_CHECK = 'lakeview-filament:page-check:';
+
+    /** How many Videos one answer of the video sitemap asks for, after it is sent. */
+    private const int SITEMAP_CHECKS = 50;
 
     /** How many letters Lakeview takes in a title, and in a search for one. */
     private const int LONGEST_TITLE = 255;
@@ -299,14 +306,91 @@ final readonly class VideoLibrary
     public function checkNotFinal(array $videoIds): array
     {
         $known = $this->lastKnownOf($videoIds);
+        $lastChecks = [];
 
-        $requests = collect($videoIds)
-            ->unique()
-            ->reject(static fn (string $videoId): bool => isset($known[$videoId]) && $known[$videoId]->isFinal())
-            ->sortBy(static fn (string $videoId): int => isset($known[$videoId]) ? $known[$videoId]->checked_at->getTimestamp() : 0)
-            ->take(self::CHECKED_AT_ONCE)
-            ->mapWithKeys(static fn (string $videoId): array => [$videoId => new GetRequest($videoId)])
-            ->all();
+        foreach ($videoIds as $videoId) {
+            if (! isset($known[$videoId]) || ! $known[$videoId]->isFinal()) {
+                $lastChecks[$videoId] = self::lastCheckOf($known[$videoId] ?? null);
+            }
+        }
+
+        return $this->checkAtOnce(array_slice(self::longestWaitedFirst($lastChecks), 0, self::CHECKED_AT_ONCE), $known);
+    }
+
+    /**
+     * Reads the Status Copies for one answer of the video sitemap, a chunk of Videos at a time,
+     * without a call to Lakeview. When a copy is missing or old, as for a page, Lakeview is asked
+     * after the answer is sent: for 50 Videos at most, those that waited longest first, and for
+     * each Video at most once a minute. Without the table of the Status Copies, it says so once
+     * and reads nothing more.
+     *
+     * @return Closure(list<string>): array<string, StatusCopy> Gives the copies of these Videos, by Video ID. A Video without a valid ID is not in the answer.
+     */
+    public function readerForSitemap(): Closure
+    {
+        /** @var array<string, int> $lastChecks The Videos with a missing or old copy, and when they were checked. */
+        $lastChecks = [];
+        $hasTable = true;
+
+        // Without the table, the reader forgets the Videos to ask for, because it cannot keep the answers.
+        defer(function () use (&$lastChecks): void {
+            $asked = [];
+
+            foreach (self::longestWaitedFirst($lastChecks) as $videoId) {
+                if (count($asked) === self::SITEMAP_CHECKS) {
+                    break;
+                }
+
+                if (self::mayAskForPage($videoId)) {
+                    $asked[] = $videoId;
+                }
+            }
+
+            $this->checkAtOnce($asked, $this->lastKnownOf($asked));
+        }, 'lakeview-filament:sitemap-check');
+
+        return function (array $videoIds) use (&$lastChecks, &$hasTable): array {
+            $videoIds = array_values(array_filter(array_unique($videoIds), self::canBeId(...)));
+
+            if (! $hasTable || $videoIds === []) {
+                return [];
+            }
+
+            try {
+                $copies = StatusCopy::findMany($videoIds)->keyBy('video_id')->all();
+            } catch (QueryException $exception) {
+                report(BrokenSetup::noTable($exception, $this->howToAddTable));
+                $hasTable = false;
+                $lastChecks = [];
+
+                return [];
+            }
+
+            foreach ($videoIds as $videoId) {
+                if (self::isOldForPage($copies[$videoId] ?? null)) {
+                    $lastChecks[$videoId] = self::lastCheckOf($copies[$videoId] ?? null);
+                }
+            }
+
+            return $copies;
+        };
+    }
+
+    /**
+     * Asks Lakeview for these Videos at the same time, 10 at once, and keeps the answers as their
+     * Status Copies.
+     *
+     * @param  list<string>  $videoIds
+     * @param  array<string, StatusCopy>  $known  The copies that the database has, by Video ID.
+     * @return list<StatusCopy> Only of the Videos that Lakeview gave a clear answer for.
+     */
+    private function checkAtOnce(array $videoIds, array $known): array
+    {
+        $requests = [];
+
+        foreach ($videoIds as $videoId) {
+            $requests[$videoId] = new GetRequest($videoId);
+        }
 
         if ($requests === []) {
             return [];
@@ -461,14 +545,41 @@ final readonly class VideoLibrary
         }
 
         $copy = $this->lastKnown($videoId);
-        $isOld = $copy === null || $copy->search_listing === null || $copy->checked_at->lt(now()->subHours(self::PAGE_COPY_HOURS));
-        $check = "lakeview-filament:page-check:{$videoId}";
 
-        if ($isOld && Cache::add($check, true, 60)) {
-            defer(fn () => $this->checkForPage($videoId), $check);
+        if (self::isOldForPage($copy) && self::mayAskForPage($videoId)) {
+            defer(fn () => $this->checkForPage($videoId), self::PAGE_CHECK.$videoId);
         }
 
         return $copy;
+    }
+
+    /** A public page and the video sitemap ask Lakeview for a Video at most once a minute, together. */
+    private static function mayAskForPage(string $videoId): bool
+    {
+        return Cache::add(self::PAGE_CHECK.$videoId, true, 60);
+    }
+
+    /**
+     * @param  array<string, int>  $lastChecks  When each Video was last checked, by Video ID. 0 for never.
+     * @return list<string> The Video IDs, those that waited longest first.
+     */
+    private static function longestWaitedFirst(array $lastChecks): array
+    {
+        asort($lastChecks);
+
+        // A Video ID of digits becomes a number as a key.
+        return array_map(strval(...), array_keys($lastChecks));
+    }
+
+    private static function lastCheckOf(?StatusCopy $copy): int
+    {
+        return $copy?->checked_at->getTimestamp() ?? 0;
+    }
+
+    /** A copy from before the Search markup is old too, because it does not know the switch "Show in search results". */
+    private static function isOldForPage(?StatusCopy $copy): bool
+    {
+        return $copy === null || $copy->search_listing === null || $copy->checked_at->lt(now()->subHours(self::PAGE_COPY_HOURS));
     }
 
     /** Nobody waits for this answer. It reports only a broken setup, and the next try repairs the rest. */
