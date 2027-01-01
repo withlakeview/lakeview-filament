@@ -62,6 +62,9 @@ final readonly class VideoLibrary
     /** After this time, a public page asks Lakeview again, also for a Video that is ready. */
     private const int PAGE_COPY_HOURS = 12;
 
+    /** The name of the once-a-minute check of a Video for a page, in the cache. */
+    private const string PAGE_CHECK = 'lakeview-filament:page-check:';
+
     /** How many Videos one answer of the video sitemap asks for, after it is sent. */
     private const int SITEMAP_CHECKS = 50;
 
@@ -303,13 +306,15 @@ final readonly class VideoLibrary
     public function checkNotFinal(array $videoIds): array
     {
         $known = $this->lastKnownOf($videoIds);
+        $lastChecks = [];
 
-        return $this->checkAtOnce(array_values(collect($videoIds)
-            ->unique()
-            ->reject(static fn (string $videoId): bool => isset($known[$videoId]) && $known[$videoId]->isFinal())
-            ->sortBy(static fn (string $videoId): int => isset($known[$videoId]) ? $known[$videoId]->checked_at->getTimestamp() : 0)
-            ->take(self::CHECKED_AT_ONCE)
-            ->all()), $known);
+        foreach ($videoIds as $videoId) {
+            if (! isset($known[$videoId]) || ! $known[$videoId]->isFinal()) {
+                $lastChecks[$videoId] = self::lastCheckOf($known[$videoId] ?? null);
+            }
+        }
+
+        return $this->checkAtOnce(array_slice(self::longestWaitedFirst($lastChecks), 0, self::CHECKED_AT_ONCE), $known);
     }
 
     /**
@@ -329,16 +334,15 @@ final readonly class VideoLibrary
 
         // Without the table, the reader forgets the Videos to ask for, because it cannot keep the answers.
         defer(function () use (&$lastChecks): void {
-            asort($lastChecks);
             $asked = [];
 
-            foreach (array_keys($lastChecks) as $videoId) {
+            foreach (self::longestWaitedFirst($lastChecks) as $videoId) {
                 if (count($asked) === self::SITEMAP_CHECKS) {
                     break;
                 }
 
-                if (Cache::add("lakeview-filament:page-check:{$videoId}", true, 60)) {
-                    $asked[] = (string) $videoId;
+                if (self::mayAskForPage($videoId)) {
+                    $asked[] = $videoId;
                 }
             }
 
@@ -364,7 +368,7 @@ final readonly class VideoLibrary
 
             foreach ($videoIds as $videoId) {
                 if (self::isOldForPage($copies[$videoId] ?? null)) {
-                    $lastChecks[$videoId] = isset($copies[$videoId]) ? $copies[$videoId]->checked_at->getTimestamp() : 0;
+                    $lastChecks[$videoId] = self::lastCheckOf($copies[$videoId] ?? null);
                 }
             }
 
@@ -541,13 +545,35 @@ final readonly class VideoLibrary
         }
 
         $copy = $this->lastKnown($videoId);
-        $check = "lakeview-filament:page-check:{$videoId}";
 
-        if (self::isOldForPage($copy) && Cache::add($check, true, 60)) {
-            defer(fn () => $this->checkForPage($videoId), $check);
+        if (self::isOldForPage($copy) && self::mayAskForPage($videoId)) {
+            defer(fn () => $this->checkForPage($videoId), self::PAGE_CHECK.$videoId);
         }
 
         return $copy;
+    }
+
+    /** A public page and the video sitemap ask Lakeview for a Video at most once a minute, together. */
+    private static function mayAskForPage(string $videoId): bool
+    {
+        return Cache::add(self::PAGE_CHECK.$videoId, true, 60);
+    }
+
+    /**
+     * @param  array<string, int>  $lastChecks  When each Video was last checked, by Video ID. 0 for never.
+     * @return list<string> The Video IDs, those that waited longest first.
+     */
+    private static function longestWaitedFirst(array $lastChecks): array
+    {
+        asort($lastChecks);
+
+        // A Video ID of digits becomes a number as a key.
+        return array_map(strval(...), array_keys($lastChecks));
+    }
+
+    private static function lastCheckOf(?StatusCopy $copy): int
+    {
+        return $copy?->checked_at->getTimestamp() ?? 0;
     }
 
     /** A copy from before the Search markup is old too, because it does not know the switch "Show in search results". */

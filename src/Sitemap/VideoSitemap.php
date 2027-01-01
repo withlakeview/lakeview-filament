@@ -37,10 +37,10 @@ final class VideoSitemap
      * The sitemap gets the library of Videos only when it answers. A service provider registers its
      * pages at each start of the application, also before the application has a key.
      *
-     * @param  int  $urlsPerFile  Google takes 50,000 addresses in one file at most. Only the tests need another number.
+     * @param  int  $pagesPerFile  Google takes 50,000 pages in one file at most. A file holds this many records, so this many Sitemap Pages at most. Only the tests need another number.
      */
     public function __construct(
-        private readonly int $urlsPerFile = 50_000,
+        private readonly int $pagesPerFile = 50_000,
     ) {}
 
     /**
@@ -99,7 +99,7 @@ final class VideoSitemap
         $next = $files[$file] ?? null;
         $to = $next !== null && $next[0] === $registration ? $next[1] : null;
 
-        return $this->urlset($this->registrations[$registration]->pages($from, $to, $this->urlsPerFile));
+        return $this->urlset($this->registrations[$registration]->pages($from, $to, $this->pagesPerFile));
     }
 
     /**
@@ -112,19 +112,19 @@ final class VideoSitemap
      */
     private function numberedFiles(): array
     {
-        $signature = md5(serialize([$this->urlsPerFile, ...array_map(static fn (RegisteredPages $pages): string => $pages->signature(), $this->registrations)]));
+        $signature = md5(serialize([$this->pagesPerFile, ...array_map(static fn (RegisteredPages $pages): string => $pages->signature(), $this->registrations)]));
 
         return Cache::remember("lakeview-filament:sitemap-files:{$signature}", self::FILES_SECONDS, function (): array {
             $records = array_sum(array_map(static fn (RegisteredPages $pages): int => $pages->count(), $this->registrations));
 
-            if ($records <= $this->urlsPerFile) {
+            if ($records <= $this->pagesPerFile) {
                 return [];
             }
 
             $files = [];
 
             foreach ($this->registrations as $registration => $pages) {
-                foreach ($pages->fileStarts($this->urlsPerFile) as $start) {
+                foreach ($pages->fileStarts($this->pagesPerFile) as $start) {
                     $files[] = [$registration, $start];
                 }
             }
@@ -138,11 +138,11 @@ final class VideoSitemap
     {
         return LazyCollection::make(function () {
             foreach ($this->registrations as $pages) {
-                foreach ($pages->pages(null, null, $this->urlsPerFile) as $page) {
+                foreach ($pages->pages(null, null, $this->pagesPerFile) as $page) {
                     yield $page;
                 }
             }
-        })->take($this->urlsPerFile);
+        })->take($this->pagesPerFile);
     }
 
     private static function index(int $files): string
@@ -176,7 +176,7 @@ final class VideoSitemap
 
                 if ($video !== null && self::canBeListed($video)) {
                     // Two registrations can give the same page with the same Video.
-                    $videos[$page->address][$page->videoId] ??= self::entry($video);
+                    $videos[$page->address][$page->videoId] ??= self::videoElement($video);
                 }
             }
         }
@@ -198,9 +198,14 @@ final class VideoSitemap
      */
     private static function canBeListed(array $video): bool
     {
-        $isText = static fn (string $part): bool => is_string($video[$part] ?? null) && $video[$part] !== '';
+        return self::isText($video['name'] ?? null) && self::isText($video['thumbnailUrl'] ?? null) && self::isText($video['uploadDate'] ?? null)
+            && (self::isText($video['embedUrl'] ?? null) || self::isText($video['contentUrl'] ?? null));
+    }
 
-        return $isText('name') && $isText('thumbnailUrl') && $isText('uploadDate') && ($isText('embedUrl') || $isText('contentUrl'));
+    /** @phpstan-assert-if-true non-empty-string $value */
+    private static function isText(mixed $value): bool
+    {
+        return is_string($value) && $value !== '';
     }
 
     /**
@@ -208,19 +213,20 @@ final class VideoSitemap
      *
      * @param  array<string, mixed>  $video
      */
-    private static function entry(array $video): string
+    private static function videoElement(array $video): string
     {
         $seconds = self::seconds($video['duration'] ?? null);
         $file = $video['contentUrl'] ?? null;
         $description = $video['description'] ?? null;
+        $name = $video['name'] ?? null;
 
         $tags = [
             'thumbnail_loc' => $video['thumbnailUrl'],
-            'title' => $video['name'],
+            'title' => $name,
             // Google needs a description, and takes none longer than this.
-            'description' => mb_substr(is_string($description) && $description !== '' ? $description : $video['name'], 0, 2048),
+            'description' => mb_substr(self::isText($description) ? $description : $name, 0, 2048),
             // Markup from an older Lakeview has no file address. The player address is then enough.
-            'content_loc' => is_string($file) && $file !== '' ? $file : null,
+            'content_loc' => self::isText($file) ? $file : null,
             'player_loc' => $video['embedUrl'] ?? null,
             // Google takes no Video that is longer than 8 hours, and takes it without its length.
             'duration' => $seconds !== null && $seconds > 0 && $seconds <= 8 * 3600 ? $seconds : null,

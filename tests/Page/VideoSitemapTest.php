@@ -233,11 +233,11 @@ it('says once how to add the table of the Status Copies when it is missing, and 
     Saloon::assertNothingSent();
 });
 
-it('is an index of numbered files past the limit of addresses in one file, as the WordPress plugin does', function () {
+it('is an index of numbered files past the limit of records in one file, as the WordPress plugin does', function () {
     knownVideos(['vid-1' => listedVideo()]);
     $lessons = Lesson::factory()->count(3)->create(['video_id' => 'vid-1'])
         ->map(fn (Lesson $lesson): string => "http://localhost/lessons/{$lesson->getKey()}")->all();
-    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['urlsPerFile' => 2]));
+    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['pagesPerFile' => 2]));
     registerLessons();
 
     $index = sitemap();
@@ -261,7 +261,7 @@ it('reads only the records and Status Copies of a numbered file', function () {
     }
     knownVideos($videos);
     $lessons = collect(array_keys($videos))->map(fn (string $videoId): string => 'http://localhost/lessons/'.Lesson::factory()->create(['video_id' => $videoId])->getKey())->all();
-    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['urlsPerFile' => 2]));
+    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['pagesPerFile' => 2]));
     registerLessons();
     sitemap();
     $read = [];
@@ -279,7 +279,7 @@ it('puts the records in the numbered files by their key, whatever the order of t
     knownVideos(['vid-1' => listedVideo()]);
     $lessons = Lesson::factory()->count(3)->create(['video_id' => 'vid-1'])
         ->map(fn (Lesson $lesson): string => "http://localhost/lessons/{$lesson->getKey()}")->all();
-    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['urlsPerFile' => 2]));
+    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['pagesPerFile' => 2]));
     VideoSitemap::pages(Lesson::query()->orderByDesc('id'), fn (Lesson $lesson) => url("/lessons/{$lesson->getKey()}"));
 
     expect(texts(sitemap('/lakeview-video-sitemap-1.xml'), '/s:urlset/s:url/s:loc'))->toBe(array_slice($lessons, 0, 2))
@@ -289,7 +289,7 @@ it('puts the records in the numbered files by their key, whatever the order of t
 it('has no numbered files within the limit', function () {
     knownVideos(['vid-1' => listedVideo()]);
     Lesson::factory()->count(2)->create(['video_id' => 'vid-1']);
-    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['urlsPerFile' => 2]));
+    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['pagesPerFile' => 2]));
     registerLessons();
 
     expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toHaveCount(2);
