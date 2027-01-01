@@ -110,6 +110,17 @@ it('answers 404 when no records are registered', function () {
     Saloon::assertNothingSent();
 });
 
+it('lets a service provider register pages before the application has a key', function () {
+    // As in a new application, where `php artisan key:generate` starts the providers first.
+    config(['app.key' => '']);
+    app()->forgetInstance('encrypter');
+    app()->forgetInstance(VideoLibrary::class);
+
+    VideoSitemap::pages(Lesson::query(), fn (Lesson $lesson) => url("/lessons/{$lesson->getKey()}"));
+
+    expect(app(VideoSitemap::class)->hasPages())->toBeTrue();
+});
+
 it('lists the page of a registered record with the tags of its listed Video, as the WordPress plugin does', function () {
     knownVideos(['vid-1' => listedVideo(['search_markup' => [
         'video_object' => [...VIDEO_OBJECT, 'contentUrl' => 'https://play.example.test/search/vid-1/video.m3u8'],

@@ -29,9 +29,13 @@ final class VideoSitemap
     /** @var list<array{records: Builder<covariant Model>, url: Closure, video: string}> The address of a page is a `Closure(TModel): string`. */
     private array $registrations = [];
 
-    /** @param  int  $urlsPerFile  Google takes 50,000 addresses in one file at most. Only the tests need another number. */
+    /**
+     * The sitemap gets the library of Videos only when it answers. A service provider registers its
+     * pages at each start of the application, also before the application has a key.
+     *
+     * @param  int  $urlsPerFile  Google takes 50,000 addresses in one file at most. Only the tests need another number.
+     */
     public function __construct(
-        private readonly VideoLibrary $library,
         private readonly int $urlsPerFile = 50_000,
     ) {}
 
@@ -52,6 +56,12 @@ final class VideoSitemap
         app(self::class)->registrations[] = ['records' => $records, 'url' => $url, 'video' => $video];
     }
 
+    /** True when the developer registered a kind of record, so that the sitemap answers. */
+    public function hasPages(): bool
+    {
+        return $this->registrations !== [];
+    }
+
     /**
      * The XML of a file of the sitemap. Past the limit of addresses in one file, the sitemap is split
      * into numbered files, and the address that Google gets is then the index of those.
@@ -61,7 +71,7 @@ final class VideoSitemap
      */
     public function file(?string $number = null): ?string
     {
-        if ($this->registrations === []) {
+        if (! $this->hasPages()) {
             return null;
         }
 
@@ -125,7 +135,7 @@ final class VideoSitemap
             }
         }
 
-        $copies = $this->library->lastKnownForSitemap(array_column($shown, 1));
+        $copies = app(VideoLibrary::class)->lastKnownForSitemap(array_column($shown, 1));
         $pages = [];
 
         foreach ($shown as [$loc, $videoId]) {
