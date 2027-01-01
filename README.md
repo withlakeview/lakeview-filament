@@ -357,6 +357,7 @@ npx playwright install chromium --only-shell
 | `composer test` | Runs all tests. |
 | `composer test -- tests/Livewire` | Runs the form tests. `Saloon::fake()` answers for Lakeview. |
 | `composer test -- tests/Page` | Runs the tests of the public page, with the Blade component. `Saloon::fake()` answers for Lakeview. |
+| `composer test -- tests/Site` | Runs the tests of a site with no Filament panel, for example the video sitemap. |
 | `composer test -- tests/Browser` | Runs the tests in a real browser. `tests/Support/stand-in.mjs` answers for Lakeview and its storage. |
 | `composer check` | Checks the format and the types, and checks that `dist` is up to date. |
 | `composer format` | Formats the PHP, the JavaScript and the CSS. |
