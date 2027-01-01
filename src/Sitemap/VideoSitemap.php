@@ -103,7 +103,7 @@ final class VideoSitemap
         return $xml."</sitemapindex>\n";
     }
 
-    /** @param  array<string, list<array<string, mixed>>>  $pages */
+    /** @param  array<string, array<string, array<string, mixed>>>  $pages */
     private static function urlset(array $pages): string
     {
         $xml = '<?xml version="1.0" encoding="UTF-8"?>'."\n"
@@ -120,7 +120,7 @@ final class VideoSitemap
         return $xml."</urlset>\n";
     }
 
-    /** @return array<string, list<array<string, mixed>>> The `VideoObject` of each listed Video, by the address of its page. */
+    /** @return array<string, array<string, array<string, mixed>>> The `VideoObject` of each listed Video, by its ID, by the address of its page. */
     private function listedPages(): array
     {
         $shown = [];
@@ -142,7 +142,8 @@ final class VideoSitemap
             $video = $copies[$videoId]->search_markup['video_object'] ?? null;
 
             if ($video !== null && self::canBeListed($video)) {
-                $pages[$loc][] = $video;
+                // Two registrations can give the same page with the same Video.
+                $pages[$loc][$videoId] = $video;
             }
         }
 

@@ -183,6 +183,18 @@ it('lists the records of each registration, only those of its query, and each pa
     }
 });
 
+it('lists a page and its Video once when two registrations give them both', function () {
+    knownVideos(['vid-1' => listedVideo()]);
+    $lesson = Lesson::factory()->create(['video_id' => 'vid-1', 'trailer_id' => 'vid-1']);
+    VideoSitemap::pages(Lesson::query(), fn (Lesson $lesson) => url("/lessons/{$lesson->getKey()}"));
+    VideoSitemap::pages(Lesson::query(), fn (Lesson $lesson) => url("/lessons/{$lesson->getKey()}"), video: 'trailer_id');
+
+    $sitemap = sitemap();
+
+    expect(texts($sitemap, '/s:urlset/s:url/s:loc'))->toBe(["http://localhost/lessons/{$lesson->getKey()}"])
+        ->and(texts($sitemap, '/s:urlset/s:url/video:video/video:title'))->toBe(['Tying a bowline']);
+});
+
 /** Registers each lesson, at `/lessons/{id}`. */
 function registerLessons(): void
 {
