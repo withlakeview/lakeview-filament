@@ -128,7 +128,10 @@ final class VideoSitemap
         $shown = [];
 
         foreach ($this->registrations as $registration) {
-            foreach ((clone $registration['records'])->lazy(self::RECORDS_AT_ONCE) as $record) {
+            $model = $registration['records']->getModel();
+
+            // By the key, and not by the order of the query, so that each file keeps its records.
+            foreach ((clone $registration['records'])->reorder()->lazyById(self::RECORDS_AT_ONCE, $model->getQualifiedKeyName(), $model->getKeyName()) as $record) {
                 $videoId = $record->getAttribute($registration['video']);
 
                 if (is_string($videoId) && $videoId !== '') {

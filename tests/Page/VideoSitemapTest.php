@@ -253,6 +253,17 @@ it('is an index of numbered files past the limit of addresses in one file, as th
     }
 });
 
+it('puts the records in the numbered files by their key, whatever the order of the query', function () {
+    knownVideos(['vid-1' => listedVideo()]);
+    $lessons = Lesson::factory()->count(3)->create(['video_id' => 'vid-1'])
+        ->map(fn (Lesson $lesson): string => "http://localhost/lessons/{$lesson->getKey()}")->all();
+    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['urlsPerFile' => 2]));
+    VideoSitemap::pages(Lesson::query()->orderByDesc('id'), fn (Lesson $lesson) => url("/lessons/{$lesson->getKey()}"));
+
+    expect(texts(sitemap('/lakeview-video-sitemap-1.xml'), '/s:urlset/s:url/s:loc'))->toBe(array_slice($lessons, 0, 2))
+        ->and(texts(sitemap('/lakeview-video-sitemap-2.xml'), '/s:urlset/s:url/s:loc'))->toBe(array_slice($lessons, 2));
+});
+
 it('has no numbered files within the limit', function () {
     knownVideos(['vid-1' => listedVideo()]);
     Lesson::factory()->count(2)->create(['video_id' => 'vid-1']);
