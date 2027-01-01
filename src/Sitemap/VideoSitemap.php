@@ -40,8 +40,8 @@ final class VideoSitemap
     ) {}
 
     /**
-     * Adds a kind of record to the sitemap. Call it in the `boot` method of a service provider, once
-     * for each kind of record that shows a Video. For a page with a second Video, call it again with
+     * Adds a kind of record to the sitemap. Call it in a service provider, once for each kind of
+     * record that shows a Video. For a page with a second Video, call it again with
      * the other attribute: the page is then in the sitemap once, with both Videos. A record with an
      * empty Video ID is left out.
      *
@@ -53,6 +53,8 @@ final class VideoSitemap
      */
     public static function pages(Builder $records, Closure $url, string $video = 'video_id'): void
     {
+        // In the `register` method of a provider, this package can be not registered yet.
+        app()->singletonIf(self::class);
         app(self::class)->registrations[] = ['records' => $records, 'url' => $url, 'video' => $video];
     }
 

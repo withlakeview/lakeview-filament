@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Lakeview\Filament\LakeviewFilamentServiceProvider;
 use Lakeview\Filament\Library\StatusCopy;
 use Lakeview\Filament\Library\VideoLibrary;
 use Lakeview\Filament\Sitemap\VideoSitemap;
@@ -52,6 +53,17 @@ it('lets a service provider register pages before the application has a key', fu
     VideoSitemap::pages(Lesson::query(), fn (Lesson $lesson) => url("/lessons/{$lesson->getKey()}"));
 
     expect(app(VideoSitemap::class)->hasPages())->toBeTrue();
+});
+
+it('keeps the pages that a service provider registers before this package is registered', function () {
+    knownVideos(['vid-1' => listedVideo()]);
+    $lesson = Lesson::factory()->create(['video_id' => 'vid-1']);
+    // As in the `register` method of a provider that Laravel registers before the provider of this package.
+    app()->offsetUnset(VideoSitemap::class);
+    registerLessons();
+    (new LakeviewFilamentServiceProvider(app()))->register();
+
+    expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toBe(["http://localhost/lessons/{$lesson->getKey()}"]);
 });
 
 it('lists the page of a registered record with the tags of its listed Video, as the WordPress plugin does', function () {

@@ -41,8 +41,9 @@ class LakeviewFilamentServiceProvider extends PackageServiceProvider
         $this->app->when(VideoLibrary::class)->needs('$howToAddTable')
             ->give('php artisan vendor:publish --tag='.self::MIGRATIONS.' && php artisan migrate');
 
-        // One list of Sitemap Pages for the application, which `VideoSitemap::pages()` adds to.
-        $this->app->singleton(VideoSitemap::class);
+        // One list of Sitemap Pages for the application, which `VideoSitemap::pages()` adds to. A
+        // provider that Laravel registers before this one can have made it already.
+        $this->app->singletonIf(VideoSitemap::class);
     }
 
     public function packageBooted(): void
