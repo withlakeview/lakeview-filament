@@ -1,0 +1,148 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Lakeview\Filament\Sitemap;
+
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\URL;
+use Lakeview\Filament\Library\VideoLibrary;
+
+/**
+ * The video sitemap at `/lakeview-video-sitemap.xml`: the pages of the site that show a listed Video,
+ * with the tags that Google reads. It is made from the Sitemap Pages and their Status Copies, and has
+ * the same tags as the sitemap of Lakeview's WordPress plugin.
+ */
+final class VideoSitemap
+{
+    /** @var list<array{records: Builder<covariant Model>, url: Closure, video: string}> The address of a page is a `Closure(TModel): string`. */
+    private array $registrations = [];
+
+    public function __construct(private readonly VideoLibrary $library) {}
+
+    /**
+     * Adds a kind of record to the sitemap. Call it in the `boot` method of a service provider, once
+     * for each kind of record that shows a Video.
+     *
+     * @template TModel of Model
+     *
+     * @param  Builder<TModel>  $records  The records that have a public page.
+     * @param  Closure(TModel): string  $url  The address of the page of a record.
+     * @param  string  $video  The attribute with the ID of the Attached Video.
+     */
+    public static function pages(Builder $records, Closure $url, string $video = 'video_id'): void
+    {
+        app(self::class)->registrations[] = ['records' => $records, 'url' => $url, 'video' => $video];
+    }
+
+    /** The XML of the sitemap, or null when no records are registered. */
+    public function file(): ?string
+    {
+        if ($this->registrations === []) {
+            return null;
+        }
+
+        $xml = '<?xml version="1.0" encoding="UTF-8"?>'."\n"
+            .'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">'."\n";
+
+        foreach ($this->listedPages() as $loc => $videos) {
+            $xml .= "\t<url>\n\t\t<loc>".self::text($loc)."</loc>\n";
+            foreach ($videos as $video) {
+                $xml .= self::entry($video);
+            }
+            $xml .= "\t</url>\n";
+        }
+
+        return $xml."</urlset>\n";
+    }
+
+    /** @return array<string, list<array<string, mixed>>> The `VideoObject` of each listed Video, by the address of its page. */
+    private function listedPages(): array
+    {
+        $pages = [];
+
+        foreach ($this->registrations as $registration) {
+            foreach ((clone $registration['records'])->lazy() as $record) {
+                $videoId = $record->getAttribute($registration['video']);
+
+                if (! is_string($videoId) || $videoId === '') {
+                    continue;
+                }
+
+                $markup = $this->library->lastKnown($videoId)?->search_markup;
+
+                if ($markup !== null && self::canBeListed($markup['video_object'])) {
+                    $pages[URL::to(($registration['url'])($record))][] = $markup['video_object'];
+                }
+            }
+        }
+
+        return $pages;
+    }
+
+    /**
+     * Google takes no Video without its title, poster, date, and the address of its player or file.
+     *
+     * @param  array<string, mixed>  $video
+     */
+    private static function canBeListed(array $video): bool
+    {
+        $isText = static fn (string $part): bool => is_string($video[$part] ?? null) && $video[$part] !== '';
+
+        return $isText('name') && $isText('thumbnailUrl') && $isText('uploadDate') && ($isText('embedUrl') || $isText('contentUrl'));
+    }
+
+    /**
+     * One `video:video`, with the tags that Google reads, in the order of its namespace.
+     *
+     * @param  array<string, mixed>  $video
+     */
+    private static function entry(array $video): string
+    {
+        $seconds = self::seconds($video['duration'] ?? null);
+        $file = $video['contentUrl'] ?? null;
+        $description = $video['description'] ?? null;
+
+        $tags = [
+            'thumbnail_loc' => $video['thumbnailUrl'],
+            'title' => $video['name'],
+            // Google needs a description, and takes none longer than this.
+            'description' => mb_substr(is_string($description) && $description !== '' ? $description : $video['name'], 0, 2048),
+            // Markup from an older Lakeview has no file address. The player address is then enough.
+            'content_loc' => is_string($file) && $file !== '' ? $file : null,
+            'player_loc' => $video['embedUrl'] ?? null,
+            // Google takes no Video that is longer than 8 hours, and takes it without its length.
+            'duration' => $seconds !== null && $seconds > 0 && $seconds <= 8 * 3600 ? $seconds : null,
+            'publication_date' => $video['uploadDate'],
+        ];
+
+        $xml = "\t\t<video:video>\n";
+        foreach ($tags as $name => $value) {
+            if (is_string($value) || is_int($value)) {
+                $xml .= "\t\t\t<video:{$name}>".self::text((string) $value)."</video:{$name}>\n";
+            }
+        }
+
+        return $xml."\t\t</video:video>\n";
+    }
+
+    /** The seconds of an ISO 8601 duration such as `PT4M13S`, or null when it is not one. */
+    private static function seconds(mixed $duration): ?int
+    {
+        if (! is_string($duration) || preg_match('/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/D', $duration, $found) !== 1) {
+            return null;
+        }
+
+        return 3600 * (int) ($found[1] ?? 0) + 60 * (int) ($found[2] ?? 0) + (int) ($found[3] ?? 0);
+    }
+
+    /** A text for an XML element. XML cannot hold most control characters, and a broken character becomes U+FFFD. */
+    private static function text(string $text): string
+    {
+        $text = htmlspecialchars($text, ENT_XML1 | ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+
+        return (string) preg_replace('/[^\x{9}\x{A}\x{D}\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u', '', $text);
+    }
+}

@@ -23,3 +23,7 @@ _Avoid_: Cache, sync
 **Unfinished Upload**:
 An upload that stopped before Lakeview had the whole file, so there is no **Video** yet. The editor can resume it with the same file, or discard it.
 _Avoid_: Failed upload, draft, **Unattached Upload** (that one is complete)
+
+**Sitemap Page**:
+A public page of the application that shows an **Attached Video**: a record, and the address of its page. The developer gives them with `VideoSitemap::pages()`, one call for each kind of record. The video sitemap lists a Sitemap Page when its Video has Search markup.
+_Avoid_: Sitemap entry, URL

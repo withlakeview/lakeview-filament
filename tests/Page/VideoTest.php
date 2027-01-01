@@ -11,38 +11,6 @@ use Lakeview\Sdk\Requests\Videos\GetRequest;
 use Saloon\Laravel\Facades\Saloon;
 use Workbench\App\Models\Lesson;
 
-const VIDEO_OBJECT = [
-    '@context' => 'https://schema.org',
-    '@type' => 'VideoObject',
-    'name' => 'Tying a bowline',
-    'description' => 'The knot that does not slip.',
-    'thumbnailUrl' => 'https://play.example.test/embed/01JZ0000000000000000000000/poster?g=2',
-    'uploadDate' => '2026-12-01T10:00:00+00:00',
-    'duration' => 'PT4M13S',
-    'embedUrl' => 'https://play.example.test/embed/01JZ0000000000000000000000',
-];
-
-/** @param  array<string, mixed>  $attributes */
-function listedVideo(array $attributes = []): array
-{
-    return [
-        'status' => 'ready',
-        'title' => 'Tying a bowline',
-        'duration' => 253,
-        'resolution_width' => 1920,
-        'resolution_height' => 1080,
-        'search_listing' => true,
-        'search_markup' => [
-            'video_object' => VIDEO_OBJECT,
-            'key_moments' => [
-                ['name' => 'The loop', 'start_offset' => 0, 'end_offset' => 90],
-                ['name' => 'The rabbit', 'start_offset' => 90, 'end_offset' => 253],
-            ],
-        ],
-        ...$attributes,
-    ];
-}
-
 /** Lakeview answers once with this Video, and the Status Copy keeps the answer, as after a check in the panel. */
 function knownVideo(array $attributes): void
 {
