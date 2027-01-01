@@ -209,7 +209,7 @@ The component never waits for Lakeview. It uses the Status Copy, and when that c
 
 ## The video sitemap
 
-A video sitemap tells Google which pages of your site show a Video, so that it finds them sooner. The package makes it from your records and their Status Copies. Tell it once which records have a public page with a Video. Do this in the `boot` method of a service provider, for example `app/Providers/AppServiceProvider.php`:
+A video sitemap tells Google which pages of your site show a Video, so that it finds them sooner. The package makes it from your records and their Status Copies. Tell it once which records have a public page with a Video. Do this in a service provider, for example in the `boot` method of `app/Providers/AppServiceProvider.php`:
 
 ```php
 use App\Models\Lesson;
@@ -228,10 +228,10 @@ public function boot(): void
 The first argument is the records that have a public page. The second gives the address of the page of a record. `video` is the attribute with the Video ID, and `video_id` is the default.
 
 - For each other kind of record, call `VideoSitemap::pages()` again.
-- For a page with a second Video, call it again with the other attribute, for example `video: 'trailer_id'`. The page is then in the sitemap once, with the two Videos.
+- For a page with a second Video, call it again with the other attribute, for example `video: 'trailer_id'`. The page is then in the sitemap once, with the two Videos. When two calls give the same page with the same Video, the Video is in it once.
 - A record with an empty Video ID is not in the sitemap. A Video is in it only when its switch **Show in search results** is on and the Video can play, as for the [Search markup](#search-results).
 
-The sitemap is at `/lakeview-video-sitemap.xml` of your site, for example `https://example.com/lakeview-video-sitemap.xml`. Run `php artisan lakeview-filament:setup` again: it prints the address, and the line for `robots.txt`. The name of its route is `lakeview-filament.video-sitemap`. Without a call to `VideoSitemap::pages()`, the address answers 404. Past 50,000 pages, the address is an index of numbered files: `/lakeview-video-sitemap-1.xml`, `/lakeview-video-sitemap-2.xml` and on. The sitemap has the same tags as the one of Lakeview's WordPress plugin.
+The sitemap is at `/lakeview-video-sitemap.xml` of your site, for example `https://example.com/lakeview-video-sitemap.xml`. Run `php artisan lakeview-filament:setup` again: it prints the address, and the line for `robots.txt`. The name of its route is `lakeview-filament.video-sitemap`. Without a call to `VideoSitemap::pages()`, the address answers 404. Past 50,000 records, the address is an index of numbered files: `/lakeview-video-sitemap-1.xml`, `/lakeview-video-sitemap-2.xml` and on. Each file holds at most 50,000 records of one call of `VideoSitemap::pages()`, in the order of their key. The order of your query has no effect. The sitemap has the same tags as the one of Lakeview's WordPress plugin.
 
 ### Tell Google about it
 
@@ -245,7 +245,14 @@ Also add the sitemap in [Google Search Console](https://search.google.com/search
 
 ### When a change shows
 
-The sitemap never waits for Lakeview. It is made again at each request from your records and their Status Copies, so a change to a record shows at once. When the Status Copy of a Video is missing or older than 12 hours, the sitemap asks Lakeview after the answer is sent, for at most 50 Videos at each request. So a change in Lakeview, for example to the switch **Show in search results**, shows at the first request after its Status Copy is checked again, so within about 12 hours. Google then reads the sitemap again when it decides to.
+The sitemap never waits for Lakeview. It is made again at each request from your records and their Status Copies, so a change to a record shows at once.
+
+A change in Lakeview, for example to the switch **Show in search results**, shows when the Status Copy of the Video is checked again:
+
+- When a Status Copy is missing or older than 12 hours, each request of a file of the sitemap asks Lakeview after the answer is sent. It asks for at most 50 Videos of that file, those that waited longest first. So with more than 50 such Videos in a file, some wait for later requests.
+- A public page with the [component](#show-the-video-on-your-site) checks its Video in the same way. When a visit to the page already checked the Video, the change shows in the sitemap at once.
+
+With numbered files, the package finds which records go in each file once an hour, and keeps that in the cache of your application. A new record is in the sitemap at once, in the last file of its call. Google then reads the sitemap again when it decides to.
 
 ### Make your own sitemap
 

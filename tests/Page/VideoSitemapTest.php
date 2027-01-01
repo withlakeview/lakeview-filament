@@ -275,6 +275,24 @@ it('reads only the records and Status Copies of a numbered file', function () {
         ->and($read)->toBe([Lesson::class => 2, StatusCopy::class => 2]);
 });
 
+it('keeps the division into numbered files for an hour, and puts a new record in the last file until then', function () {
+    knownVideos(['vid-1' => listedVideo()]);
+    $lessons = Lesson::factory()->count(3)->create(['video_id' => 'vid-1'])
+        ->map(fn (Lesson $lesson): string => "http://localhost/lessons/{$lesson->getKey()}")->all();
+    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['pagesPerFile' => 2]));
+    registerLessons();
+    expect(texts(sitemap(), '/s:sitemapindex/s:sitemap/s:loc'))->toHaveCount(2);
+
+    $lessons[] = 'http://localhost/lessons/'.Lesson::factory()->create(['video_id' => 'vid-1'])->getKey();
+    $lessons[] = 'http://localhost/lessons/'.Lesson::factory()->create(['video_id' => 'vid-1'])->getKey();
+
+    expect(texts(sitemap(), '/s:sitemapindex/s:sitemap/s:loc'))->toHaveCount(2)
+        ->and(texts(sitemap('/lakeview-video-sitemap-2.xml'), '/s:urlset/s:url/s:loc'))->toBe(array_slice($lessons, 2, 2));
+    $this->travel(61)->minutes();
+    expect(texts(sitemap(), '/s:sitemapindex/s:sitemap/s:loc'))->toHaveCount(3)
+        ->and(texts(sitemap('/lakeview-video-sitemap-3.xml'), '/s:urlset/s:url/s:loc'))->toBe(array_slice($lessons, 4));
+});
+
 it('puts the records in the numbered files by their key, whatever the order of the query', function () {
     knownVideos(['vid-1' => listedVideo()]);
     $lessons = Lesson::factory()->count(3)->create(['video_id' => 'vid-1'])
