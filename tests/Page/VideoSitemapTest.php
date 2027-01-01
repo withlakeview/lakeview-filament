@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Schema;
 use Lakeview\Filament\LakeviewFilamentServiceProvider;
@@ -251,6 +252,27 @@ it('is an index of numbered files past the limit of addresses in one file, as th
     foreach (['3', '0', '01'] as $number) {
         $this->get("/lakeview-video-sitemap-{$number}.xml")->assertNotFound();
     }
+});
+
+it('reads only the records and Status Copies of a numbered file', function () {
+    $videos = [];
+    foreach (range(1, 6) as $number) {
+        $videos["vid-{$number}"] = listedVideo();
+    }
+    knownVideos($videos);
+    $lessons = collect(array_keys($videos))->map(fn (string $videoId): string => 'http://localhost/lessons/'.Lesson::factory()->create(['video_id' => $videoId])->getKey())->all();
+    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['urlsPerFile' => 2]));
+    registerLessons();
+    sitemap();
+    $read = [];
+    foreach ([Lesson::class, StatusCopy::class] as $model) {
+        Event::listen("eloquent.retrieved: {$model}", function () use (&$read, $model): void {
+            $read[$model] = ($read[$model] ?? 0) + 1;
+        });
+    }
+
+    expect(texts(sitemap('/lakeview-video-sitemap-2.xml'), '/s:urlset/s:url/s:loc'))->toBe(array_slice($lessons, 2, 2))
+        ->and($read)->toBe([Lesson::class => 2, StatusCopy::class => 2]);
 });
 
 it('puts the records in the numbered files by their key, whatever the order of the query', function () {

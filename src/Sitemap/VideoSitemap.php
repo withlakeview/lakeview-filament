@@ -7,7 +7,8 @@ namespace Lakeview\Filament\Sitemap;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\LazyCollection;
 use Lakeview\Filament\Library\VideoLibrary;
 
 /**
@@ -23,10 +24,13 @@ final class VideoSitemap
     /** The name of the route of a numbered file. */
     public const string FILE_ROUTE = 'lakeview-filament.video-sitemap.file';
 
-    /** How many records one query reads, so that a site with many records has them in its memory. */
-    private const int RECORDS_AT_ONCE = 500;
+    /** How many Status Copies one query reads. */
+    private const int COPIES_AT_ONCE = 500;
 
-    /** @var list<array{records: Builder<covariant Model>, url: Closure, video: string}> The address of a page is a `Closure(TModel): string`. */
+    /** How long the division of a large sitemap into numbered files is kept. */
+    private const int FILES_SECONDS = 3600;
+
+    /** @var list<RegisteredPages<covariant Model>> */
     private array $registrations = [];
 
     /**
@@ -41,9 +45,9 @@ final class VideoSitemap
 
     /**
      * Adds a kind of record to the sitemap. Call it in a service provider, once for each kind of
-     * record that shows a Video. For a page with a second Video, call it again with
-     * the other attribute: the page is then in the sitemap once, with both Videos. A record with an
-     * empty Video ID is left out.
+     * record that shows a Video. For a page with a second Video, call it again with the other
+     * attribute: the page is then in the sitemap once, with both Videos. A record with an empty
+     * Video ID is left out.
      *
      * @template TModel of Model
      *
@@ -55,7 +59,7 @@ final class VideoSitemap
     {
         // In the `register` method of a provider, this package can be not registered yet.
         app()->singletonIf(self::class);
-        app(self::class)->registrations[] = ['records' => $records, 'url' => $url, 'video' => $video];
+        app(self::class)->registrations[] = new RegisteredPages($records, $url, $video);
     }
 
     /** True when the developer registered a kind of record, so that the sitemap answers. */
@@ -65,8 +69,9 @@ final class VideoSitemap
     }
 
     /**
-     * The XML of a file of the sitemap. Past the limit of addresses in one file, the sitemap is split
-     * into numbered files, and the address that Google gets is then the index of those.
+     * The XML of a file of the sitemap. Past the limit of records in one file, the sitemap is split
+     * into numbered files, and the address that Google gets is then the index of those. A numbered
+     * file reads only its own records, and the Status Copies of their Videos.
      *
      * @param  ?string  $number  The number of a file, or null for the address that Google gets.
      * @return ?string Null when no records are registered, or there is no such file.
@@ -77,21 +82,67 @@ final class VideoSitemap
             return null;
         }
 
-        $pages = $this->listedPages();
-        $files = (int) ceil(count($pages) / $this->urlsPerFile);
+        $files = $this->numberedFiles();
 
         if ($number === null) {
-            return $files > 1 ? self::index($files) : self::urlset($pages);
+            return $files === [] ? $this->urlset($this->allPages()) : self::index(count($files));
         }
 
         $file = (int) $number;
 
         // Only `1` and on, and not `01`, so that each file has one address.
-        if ($files < 2 || $file < 1 || $file > $files || (string) $file !== $number) {
+        if ($file < 1 || $file > count($files) || (string) $file !== $number) {
             return null;
         }
 
-        return self::urlset(array_slice($pages, ($file - 1) * $this->urlsPerFile, $this->urlsPerFile, true));
+        [$registration, $from] = $files[$file - 1];
+        $next = $files[$file] ?? null;
+        $to = $next !== null && $next[0] === $registration ? $next[1] : null;
+
+        return $this->urlset($this->registrations[$registration]->pages($from, $to, $this->urlsPerFile));
+    }
+
+    /**
+     * Where each numbered file starts: the number of its registration, and the key of its first
+     * record. Each file holds the records of one registration. Finding the starts reads the keys
+     * of all records, so it is kept for an hour. A record added in that time is in the last file
+     * of its registration. Empty when one file holds all records.
+     *
+     * @return list<array{int, int|string}>
+     */
+    private function numberedFiles(): array
+    {
+        $signature = md5(serialize([$this->urlsPerFile, ...array_map(static fn (RegisteredPages $pages): string => $pages->signature(), $this->registrations)]));
+
+        return Cache::remember("lakeview-filament:sitemap-files:{$signature}", self::FILES_SECONDS, function (): array {
+            $records = array_sum(array_map(static fn (RegisteredPages $pages): int => $pages->count(), $this->registrations));
+
+            if ($records <= $this->urlsPerFile) {
+                return [];
+            }
+
+            $files = [];
+
+            foreach ($this->registrations as $registration => $pages) {
+                foreach ($pages->fileStarts($this->urlsPerFile) as $start) {
+                    $files[] = [$registration, $start];
+                }
+            }
+
+            return $files;
+        });
+    }
+
+    /** @return LazyCollection<int, SitemapPage> The Sitemap Pages of all registrations, for a sitemap of one file. */
+    private function allPages(): LazyCollection
+    {
+        return LazyCollection::make(function () {
+            foreach ($this->registrations as $pages) {
+                foreach ($pages->pages(null, null, $this->urlsPerFile) as $page) {
+                    yield $page;
+                }
+            }
+        })->take($this->urlsPerFile);
     }
 
     private static function index(int $files): string
@@ -105,58 +156,39 @@ final class VideoSitemap
         return $xml."</sitemapindex>\n";
     }
 
-    /** @param  array<string, array<string, array<string, mixed>>>  $pages */
-    private static function urlset(array $pages): string
+    /**
+     * The file of these Sitemap Pages, with the listed Videos only. It reads the Status Copies a
+     * chunk at a time, and keeps only the XML of the listed Videos.
+     *
+     * @param  LazyCollection<int, SitemapPage>  $pages
+     */
+    private function urlset(LazyCollection $pages): string
     {
-        $xml = '<?xml version="1.0" encoding="UTF-8"?>'."\n"
-            .'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">'."\n";
-
-        foreach ($pages as $loc => $videos) {
-            $xml .= "\t<url>\n\t\t<loc>".self::text($loc)."</loc>\n";
-            foreach ($videos as $video) {
-                $xml .= self::entry($video);
-            }
-            $xml .= "\t</url>\n";
-        }
-
-        return $xml."</urlset>\n";
-    }
-
-    /** @return array<string, array<string, array<string, mixed>>> The `VideoObject` of each listed Video, by its ID, by the address of its page. */
-    private function listedPages(): array
-    {
-        $shown = [];
-
-        foreach ($this->registrations as $registration) {
-            $model = $registration['records']->getModel();
-
-            // By the key, and not by the order of the query, so that each file keeps its records.
-            foreach ((clone $registration['records'])->reorder()->lazyById(self::RECORDS_AT_ONCE, $model->getQualifiedKeyName(), $model->getKeyName()) as $record) {
-                $videoId = $record->getAttribute($registration['video']);
-
-                if (is_string($videoId) && $videoId !== '') {
-                    $shown[] = [URL::to(($registration['url'])($record)), $videoId];
-                }
-            }
-        }
-
         $copiesOf = app(VideoLibrary::class)->readerForSitemap();
-        $pages = [];
+        // The XML of each listed Video, by its ID, by the address of its page.
+        $videos = [];
 
-        foreach (array_chunk($shown, self::RECORDS_AT_ONCE) as $chunk) {
-            $copies = $copiesOf(array_column($chunk, 1));
+        foreach ($pages->chunk(self::COPIES_AT_ONCE) as $chunk) {
+            $copies = $copiesOf(array_values($chunk->map(static fn (SitemapPage $page): string => $page->videoId)->all()));
 
-            foreach ($chunk as [$loc, $videoId]) {
-                $video = $copies[$videoId]->search_markup['video_object'] ?? null;
+            foreach ($chunk as $page) {
+                $video = $copies[$page->videoId]->search_markup['video_object'] ?? null;
 
                 if ($video !== null && self::canBeListed($video)) {
                     // Two registrations can give the same page with the same Video.
-                    $pages[$loc][$videoId] = $video;
+                    $videos[$page->address][$page->videoId] ??= self::entry($video);
                 }
             }
         }
 
-        return $pages;
+        $xml = '<?xml version="1.0" encoding="UTF-8"?>'."\n"
+            .'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">'."\n";
+
+        foreach ($videos as $address => $elements) {
+            $xml .= "\t<url>\n\t\t<loc>".self::text($address)."</loc>\n".implode('', $elements)."\t</url>\n";
+        }
+
+        return $xml."</urlset>\n";
     }
 
     /**
