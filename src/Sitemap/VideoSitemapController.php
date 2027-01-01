@@ -6,12 +6,12 @@ namespace Lakeview\Filament\Sitemap;
 
 use Illuminate\Http\Response;
 
-/** Sends the video sitemap, or 404 when no records are registered. */
+/** Sends a file of the video sitemap, or 404 when no records are registered or there is no such file. */
 final class VideoSitemapController
 {
-    public function __invoke(VideoSitemap $sitemap): Response
+    public function __invoke(VideoSitemap $sitemap, ?string $number = null): Response
     {
-        $xml = $sitemap->file();
+        $xml = $sitemap->file($number);
 
         abort_if($xml === null, 404);
 

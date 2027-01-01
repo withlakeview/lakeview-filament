@@ -234,3 +234,61 @@ it('asks Lakeview about 50 Videos at most after one answer, those that waited lo
     expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toHaveCount(51);
     $lakeview->assertSentCount(51);
 });
+
+it('is an index of numbered files past the limit of addresses in one file, as the WordPress plugin does', function () {
+    knownVideos(['vid-1' => listedVideo()]);
+    $lessons = Lesson::factory()->count(3)->create(['video_id' => 'vid-1'])
+        ->map(fn (Lesson $lesson): string => "http://localhost/lessons/{$lesson->getKey()}")->all();
+    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['urlsPerFile' => 2]));
+    registerLessons();
+
+    $index = sitemap();
+    $first = sitemap('/lakeview-video-sitemap-1.xml');
+    $second = sitemap('/lakeview-video-sitemap-2.xml');
+
+    expect(texts($index, '/s:sitemapindex/s:sitemap/s:loc'))->toBe(['http://localhost/lakeview-video-sitemap-1.xml', 'http://localhost/lakeview-video-sitemap-2.xml'])
+        ->and(texts($first, '/s:urlset/s:url/s:loc'))->toBe(array_slice($lessons, 0, 2))
+        ->and(texts($second, '/s:urlset/s:url/s:loc'))->toBe(array_slice($lessons, 2));
+    expectGoogleShape($first);
+    expectGoogleShape($second);
+    foreach (['3', '0', '01'] as $number) {
+        $this->get("/lakeview-video-sitemap-{$number}.xml")->assertNotFound();
+    }
+});
+
+it('has no numbered files within the limit', function () {
+    knownVideos(['vid-1' => listedVideo()]);
+    Lesson::factory()->count(2)->create(['video_id' => 'vid-1']);
+    app()->instance(VideoSitemap::class, app()->make(VideoSitemap::class, ['urlsPerFile' => 2]));
+    registerLessons();
+
+    expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toHaveCount(2);
+    $this->get('/lakeview-video-sitemap-1.xml')->assertNotFound();
+});
+
+it('writes the tags of a Video as Google takes them, as the WordPress plugin does', function (array $object, string $tag, ?string $value) {
+    knownVideos(['vid-1' => listedVideo(['search_markup' => ['video_object' => $object, 'key_moments' => []]])]);
+    Lesson::factory()->create(['video_id' => 'vid-1']);
+    registerLessons();
+
+    $sitemap = sitemap();
+
+    expect($sitemap->query('//s:loc')?->length)->toBe(1)
+        ->and(videosOf($sitemap)[0][$tag] ?? null)->toBe($value);
+})->with([
+    'a title that is text, not XML' => [
+        [...VIDEO_OBJECT, 'name' => "Tom & Ann's </video:title><loc>https://evil.example.com</loc> \"x\""],
+        'title',
+        "Tom & Ann's </video:title><loc>https://evil.example.com</loc> \"x\"",
+    ],
+    'a character that XML cannot hold' => [[...VIDEO_OBJECT, 'name' => "Bread\x0B and butter"], 'title', 'Bread and butter'],
+    'no description' => [array_diff_key(VIDEO_OBJECT, ['description' => true]), 'description', 'Tying a bowline'],
+    'a long description' => [[...VIDEO_OBJECT, 'description' => str_repeat('é', 3000)], 'description', str_repeat('é', 2048)],
+    'a file address' => [[...VIDEO_OBJECT, 'contentUrl' => 'https://play.example.test/search/vid-1/video.m3u8?a=1&b=2'], 'content_loc', 'https://play.example.test/search/vid-1/video.m3u8?a=1&b=2'],
+    'no file address' => [VIDEO_OBJECT, 'content_loc', null],
+    'an empty file address' => [[...VIDEO_OBJECT, 'contentUrl' => ''], 'content_loc', null],
+    'exactly 8 hours' => [[...VIDEO_OBJECT, 'duration' => 'PT8H'], 'duration', '28800'],
+    'over 8 hours' => [[...VIDEO_OBJECT, 'duration' => 'PT8H0M1S'], 'duration', null],
+    'no length' => [[...VIDEO_OBJECT, 'duration' => 'PT0S'], 'duration', null],
+    'not a length' => [[...VIDEO_OBJECT, 'duration' => 'four minutes'], 'duration', null],
+]);

@@ -17,17 +17,29 @@ use Lakeview\Filament\Library\VideoLibrary;
  */
 final class VideoSitemap
 {
+    /** The name of the route of the address that Google gets. */
+    public const string ROUTE = 'lakeview-filament.video-sitemap';
+
+    /** The name of the route of a numbered file. */
+    public const string FILE_ROUTE = 'lakeview-filament.video-sitemap.file';
+
     /** How many records one query reads, so that a site with many records has them in its memory. */
     private const int RECORDS_AT_ONCE = 500;
 
     /** @var list<array{records: Builder<covariant Model>, url: Closure, video: string}> The address of a page is a `Closure(TModel): string`. */
     private array $registrations = [];
 
-    public function __construct(private readonly VideoLibrary $library) {}
+    /** @param  int  $urlsPerFile  Google takes 50,000 addresses in one file at most. Only the tests need another number. */
+    public function __construct(
+        private readonly VideoLibrary $library,
+        private readonly int $urlsPerFile = 50_000,
+    ) {}
 
     /**
      * Adds a kind of record to the sitemap. Call it in the `boot` method of a service provider, once
-     * for each kind of record that shows a Video.
+     * for each kind of record that shows a Video. For a page with a second Video, call it again with
+     * the other attribute: the page is then in the sitemap once, with both Videos. A record with an
+     * empty Video ID is left out.
      *
      * @template TModel of Model
      *
@@ -40,17 +52,54 @@ final class VideoSitemap
         app(self::class)->registrations[] = ['records' => $records, 'url' => $url, 'video' => $video];
     }
 
-    /** The XML of the sitemap, or null when no records are registered. */
-    public function file(): ?string
+    /**
+     * The XML of a file of the sitemap. Past the limit of addresses in one file, the sitemap is split
+     * into numbered files, and the address that Google gets is then the index of those.
+     *
+     * @param  ?string  $number  The number of a file, or null for the address that Google gets.
+     * @return ?string Null when no records are registered, or there is no such file.
+     */
+    public function file(?string $number = null): ?string
     {
         if ($this->registrations === []) {
             return null;
         }
 
+        $pages = $this->listedPages();
+        $files = (int) ceil(count($pages) / $this->urlsPerFile);
+
+        if ($number === null) {
+            return $files > 1 ? self::index($files) : self::urlset($pages);
+        }
+
+        $file = (int) $number;
+
+        // Only `1` and on, and not `01`, so that each file has one address.
+        if ($files < 2 || $file < 1 || $file > $files || (string) $file !== $number) {
+            return null;
+        }
+
+        return self::urlset(array_slice($pages, ($file - 1) * $this->urlsPerFile, $this->urlsPerFile, true));
+    }
+
+    private static function index(int $files): string
+    {
+        $xml = '<?xml version="1.0" encoding="UTF-8"?>'."\n".'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'."\n";
+
+        foreach (range(1, $files) as $file) {
+            $xml .= "\t<sitemap>\n\t\t<loc>".self::text(route(self::FILE_ROUTE, ['number' => $file]))."</loc>\n\t</sitemap>\n";
+        }
+
+        return $xml."</sitemapindex>\n";
+    }
+
+    /** @param  array<string, list<array<string, mixed>>>  $pages */
+    private static function urlset(array $pages): string
+    {
         $xml = '<?xml version="1.0" encoding="UTF-8"?>'."\n"
             .'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:video="http://www.google.com/schemas/sitemap-video/1.1">'."\n";
 
-        foreach ($this->listedPages() as $loc => $videos) {
+        foreach ($pages as $loc => $videos) {
             $xml .= "\t<url>\n\t\t<loc>".self::text($loc)."</loc>\n";
             foreach ($videos as $video) {
                 $xml .= self::entry($video);
