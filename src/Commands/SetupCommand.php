@@ -15,6 +15,7 @@ use Lakeview\Filament\LakeviewFilamentServiceProvider;
 use Lakeview\Filament\Library\BrokenSetup;
 use Lakeview\Filament\Library\LakeviewAccount;
 use Lakeview\Filament\Library\StatusCopy;
+use Lakeview\Filament\Sitemap\VideoSitemap;
 use Lakeview\Sdk\LakeviewException;
 
 class SetupCommand extends Command
@@ -23,18 +24,38 @@ class SetupCommand extends Command
 
     protected $description = 'Check the Lakeview token, add the migration, and allow the address of your panel in Lakeview';
 
-    public function handle(LakeviewAccount $account): int
+    public function handle(LakeviewAccount $account, VideoSitemap $sitemap): int
     {
         $tokenWorks = $this->checkToken($account);
         $tableWorks = $this->addTable();
 
         if (! $tokenWorks) {
             $this->components->warn('The address of your panel is not checked, because that needs a token that works.');
-
-            return self::FAILURE;
         }
 
-        return $this->allowPanels($account) && $tableWorks ? self::SUCCESS : self::FAILURE;
+        $panelsWork = $tokenWorks && $this->allowPanels($account);
+        $this->describeSitemap($sitemap);
+
+        return $tokenWorks && $panelsWork && $tableWorks ? self::SUCCESS : self::FAILURE;
+    }
+
+    /** The package does not write `robots.txt`: a Laravel application keeps it as a file of its own. */
+    private function describeSitemap(VideoSitemap $sitemap): void
+    {
+        if (! $sitemap->hasPages()) {
+            $this->components->warn('There is no video sitemap, because no records are registered for it.');
+            $this->line('  To make one, call VideoSitemap::pages() in a service provider for each kind of record');
+            $this->line('  that shows a Video on a public page. The README of lakeview/filament shows how.');
+
+            return;
+        }
+
+        $address = route(VideoSitemap::ROUTE);
+        // On a line of its own, so that no full stop follows the address.
+        $this->components->info('The video sitemap is at this address:');
+        $this->line("  {$address}");
+        $this->line('  So that search engines find it, add this line to public/robots.txt:');
+        $this->line("  Sitemap: {$address}");
     }
 
     private function checkToken(LakeviewAccount $account): bool

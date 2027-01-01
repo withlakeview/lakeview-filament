@@ -9,6 +9,7 @@ This is an early version.
 - [The field](#the-field)
 - [The column](#the-column)
 - [Show the Video on your site](#show-the-video-on-your-site)
+- [The video sitemap](#the-video-sitemap)
 - [Test your form](#test-your-form)
 - [When something is wrong](#when-something-is-wrong)
 - [Development](#development)
@@ -67,6 +68,7 @@ This adds a Video to a `Lesson`. Each step has its details below.
 
 6. Open a lesson in your panel, drop a video file on the row, and save.
 7. [Show the Video on your site](#show-the-video-on-your-site).
+8. [Add the video sitemap](#the-video-sitemap), so that Google finds the pages with a Video sooner.
 
 ## Install
 
@@ -91,7 +93,7 @@ Then run:
 php artisan lakeview-filament:setup
 ```
 
-The command checks your token and adds the migration of this package to your application. It asks before it runs the migration, and before it allows the address of your panel in Lakeview, so that the player works there. With `--no-interaction` it asks nothing: it checks, reports, and adds only the migration file. You can run it again at any time.
+The command checks your token and adds the migration of this package to your application. It asks before it runs the migration, and before it allows the address of your panel in Lakeview, so that the player works there. At the end it prints the address of the [video sitemap](#the-video-sitemap). With `--no-interaction` it asks nothing: it checks, reports, and adds only the migration file. You can run it again at any time.
 
 ### Do the same steps by hand
 
@@ -205,9 +207,49 @@ The link of a key moment is the address of your page with `lakeview_t`, the star
 
 The component never waits for Lakeview. It uses the Status Copy, and when that copy is missing or older than 12 hours, it asks Lakeview after the page is sent. So the first visit after a change in Lakeview can still show the earlier Search markup.
 
-### Your own video sitemap
+## The video sitemap
 
-The Status Copy has the fields for a video sitemap. It is in your database, so a sitemap needs no call to Lakeview:
+A video sitemap tells Google which pages of your site show a Video, so that it finds them sooner. The package makes it from your records and their Status Copies. Tell it once which records have a public page with a Video. Do this in the `boot` method of a service provider, for example `app/Providers/AppServiceProvider.php`:
+
+```php
+use App\Models\Lesson;
+use Lakeview\Filament\Sitemap\VideoSitemap;
+
+public function boot(): void
+{
+    VideoSitemap::pages(
+        Lesson::query()->where('published', true),
+        fn (Lesson $lesson) => route('lessons.show', $lesson),
+        video: 'video_id',
+    );
+}
+```
+
+The first argument is the records that have a public page. The second gives the address of the page of a record. `video` is the attribute with the Video ID, and `video_id` is the default.
+
+- For each other kind of record, call `VideoSitemap::pages()` again.
+- For a page with a second Video, call it again with the other attribute, for example `video: 'trailer_id'`. The page is then in the sitemap once, with the two Videos.
+- A record with an empty Video ID is not in the sitemap. A Video is in it only when its switch **Show in search results** is on and the Video can play, as for the [Search markup](#search-results).
+
+The sitemap is at `/lakeview-video-sitemap.xml` of your site, for example `https://example.com/lakeview-video-sitemap.xml`. Run `php artisan lakeview-filament:setup` again: it prints the address, and the line for `robots.txt`. The name of its route is `lakeview-filament.video-sitemap`. Without a call to `VideoSitemap::pages()`, the address answers 404. Past 50,000 pages, the address is an index of numbered files: `/lakeview-video-sitemap-1.xml`, `/lakeview-video-sitemap-2.xml` and on. The sitemap has the same tags as the one of Lakeview's WordPress plugin.
+
+### Tell Google about it
+
+Add this line to `public/robots.txt`, with the address of your site. The package does not change that file.
+
+```text
+Sitemap: https://example.com/lakeview-video-sitemap.xml
+```
+
+Also add the sitemap in [Google Search Console](https://search.google.com/search-console): open your site, then **Sitemaps**, and add `lakeview-video-sitemap.xml`. Search Console then shows when Google read the sitemap, and the Videos that it found.
+
+### When a change shows
+
+The sitemap never waits for Lakeview. It is made again at each request from your records and their Status Copies, so a change to a record shows at once. When the Status Copy of a Video is missing or older than 12 hours, the sitemap asks Lakeview after the answer is sent, for at most 50 Videos at each request. So a change in Lakeview, for example to the switch **Show in search results**, shows at the first request after its Status Copy is checked again, so within about 12 hours. Google then reads the sitemap again when it decides to.
+
+### Make your own sitemap
+
+If you make your own sitemap, the Status Copy has the fields for it. It is in your database, so your sitemap needs no call to Lakeview:
 
 ```php
 use Lakeview\Filament\Library\StatusCopy;
@@ -346,7 +388,7 @@ composer demo:build
 composer demo -- --port=8000
 ```
 
-Open `/admin` on the address that it prints, and `/lessons/1` for the public page of the first lesson, with the component, after you add a Video to it. Sign in as `editor@example.com`, or as `viewer@example.com` to see what a person who can only view gets. The password is `password`.
+Open `/admin` on the address that it prints, and `/lessons/1` for the public page of the first lesson, with the component, after you add a Video to it. `/lakeview-video-sitemap.xml` is the video sitemap of the lessons. Sign in as `editor@example.com`, or as `viewer@example.com` to see what a person who can only view gets. The password is `password`.
 
 The demo works with the Lakeview account of your token, so a Video that you upload there is a real one. The player works only on a site that your Team in Lakeview allows, for example `http://localhost:8000`.
 

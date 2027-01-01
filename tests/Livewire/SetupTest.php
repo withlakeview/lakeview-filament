@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\ServiceProvider;
 use Lakeview\Filament\LakeviewFilamentServiceProvider;
+use Lakeview\Filament\Sitemap\VideoSitemap;
 use Lakeview\Filament\Tests\Support\Lakeview;
 use Lakeview\Filament\Tests\TestCase;
 use Lakeview\Sdk\Requests\Capabilities\ListRequest;
@@ -16,6 +17,7 @@ use Lakeview\Sdk\Requests\Team\EmbedOriginsRequest;
 use Saloon\Http\Faking\MockResponse;
 use Saloon\Http\Request;
 use Saloon\Laravel\Facades\Saloon;
+use Workbench\App\Models\Lesson;
 
 const TABLE = 'lakeview_status_copies';
 const RUN_MIGRATION = 'Run this migration now? It adds the table lakeview_status_copies to your database.';
@@ -280,4 +282,35 @@ it('only checks and reports without a person at the terminal', function () {
 
     expect(Schema::hasTable(TABLE))->toBeFalse();
     Saloon::assertNotSent(AddEmbedOriginRequest::class);
+});
+
+it('says the address of the video sitemap, and the line for robots.txt', function () {
+    fakeLakeview();
+    VideoSitemap::pages(Lesson::query(), fn (Lesson $lesson) => url("/lessons/{$lesson->getKey()}"));
+
+    $this->artisan('lakeview-filament:setup', ['--no-interaction' => true])
+        ->expectsOutputToContain('The video sitemap is at this address:')
+        ->doesntExpectOutputToContain('lakeview-video-sitemap.xml.')
+        ->expectsOutputToContain('Sitemap: https://panel.example.com/lakeview-video-sitemap.xml')
+        ->expectsOutputToContain('public/robots.txt')
+        ->assertSuccessful();
+});
+
+it('says how to add the video sitemap when no records are registered', function () {
+    fakeLakeview();
+
+    $this->artisan('lakeview-filament:setup', ['--no-interaction' => true])
+        ->expectsOutputToContain('There is no video sitemap')
+        ->expectsOutputToContain('VideoSitemap::pages()')
+        ->doesntExpectOutputToContain('Sitemap: ')
+        ->assertSuccessful();
+});
+
+it('says the address of the video sitemap also when the token does not work', function () {
+    fakeLakeview([ListRequest::class => Lakeview::error(401, 'unauthenticated')]);
+    VideoSitemap::pages(Lesson::query(), fn (Lesson $lesson) => url("/lessons/{$lesson->getKey()}"));
+
+    $this->artisan('lakeview-filament:setup', ['--no-interaction' => true])
+        ->expectsOutputToContain('Sitemap: https://panel.example.com/lakeview-video-sitemap.xml')
+        ->assertFailed();
 });
