@@ -137,15 +137,19 @@ final class VideoSitemap
             }
         }
 
-        $copies = app(VideoLibrary::class)->lastKnownForSitemap(array_column($shown, 1));
+        $copiesOf = app(VideoLibrary::class)->readerForSitemap();
         $pages = [];
 
-        foreach ($shown as [$loc, $videoId]) {
-            $video = $copies[$videoId]->search_markup['video_object'] ?? null;
+        foreach (array_chunk($shown, self::RECORDS_AT_ONCE) as $chunk) {
+            $copies = $copiesOf(array_column($chunk, 1));
 
-            if ($video !== null && self::canBeListed($video)) {
-                // Two registrations can give the same page with the same Video.
-                $pages[$loc][$videoId] = $video;
+            foreach ($chunk as [$loc, $videoId]) {
+                $video = $copies[$videoId]->search_markup['video_object'] ?? null;
+
+                if ($video !== null && self::canBeListed($video)) {
+                    // Two registrations can give the same page with the same Video.
+                    $pages[$loc][$videoId] = $video;
+                }
             }
         }
 

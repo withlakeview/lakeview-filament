@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Lakeview\Filament\Library;
 
+use Closure;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Encryption\StringEncrypter;
 use Illuminate\Database\QueryException;
@@ -63,9 +64,6 @@ final readonly class VideoLibrary
 
     /** How many Videos one answer of the video sitemap asks for, after it is sent. */
     private const int SITEMAP_CHECKS = 50;
-
-    /** How many Status Copies one query reads. */
-    private const int READ_AT_ONCE = 500;
 
     /** How many letters Lakeview takes in a title, and in a search for one. */
     private const int LONGEST_TITLE = 255;
@@ -315,44 +313,63 @@ final readonly class VideoLibrary
     }
 
     /**
-     * The Status Copies for the video sitemap, without a call to Lakeview. When a copy is missing
-     * or old, as for a page, Lakeview is asked after the answer is sent: for 50 Videos at most, those
-     * that waited longest first, and for each Video at most once a minute. A Video without a valid
-     * ID is not in the answer.
+     * Reads the Status Copies for one answer of the video sitemap, a chunk of Videos at a time,
+     * without a call to Lakeview. When a copy is missing or old, as for a page, Lakeview is asked
+     * after the answer is sent: for 50 Videos at most, those that waited longest first, and for
+     * each Video at most once a minute. Without the table of the Status Copies, it says so once
+     * and reads nothing more.
      *
-     * @param  list<string>  $videoIds
-     * @return array<string, StatusCopy> By Video ID.
+     * @return Closure(list<string>): array<string, StatusCopy> Gives the copies of these Videos, by Video ID. A Video without a valid ID is not in the answer.
      */
-    public function lastKnownForSitemap(array $videoIds): array
+    public function readerForSitemap(): Closure
     {
-        $videoIds = array_values(array_filter(array_unique($videoIds), self::canBeId(...)));
-        $copies = [];
+        /** @var array<string, int> $lastChecks The Videos with a missing or old copy, and when they were checked. */
+        $lastChecks = [];
+        $hasTable = true;
 
-        // A database takes only so many IDs in one query.
-        foreach (array_chunk($videoIds, self::READ_AT_ONCE) as $chunk) {
-            $copies += $this->lastKnownOf($chunk);
-        }
+        // Without the table, the reader forgets the Videos to ask for, because it cannot keep the answers.
+        defer(function () use (&$lastChecks): void {
+            asort($lastChecks);
+            $asked = [];
 
-        $waiting = collect($videoIds)
-            ->filter(static fn (string $videoId): bool => self::isOldForPage($copies[$videoId] ?? null))
-            ->sortBy(static fn (string $videoId): int => isset($copies[$videoId]) ? $copies[$videoId]->checked_at->getTimestamp() : 0);
-        $asked = [];
+            foreach (array_keys($lastChecks) as $videoId) {
+                if (count($asked) === self::SITEMAP_CHECKS) {
+                    break;
+                }
 
-        foreach ($waiting as $videoId) {
-            if (count($asked) === self::SITEMAP_CHECKS) {
-                break;
+                if (Cache::add("lakeview-filament:page-check:{$videoId}", true, 60)) {
+                    $asked[] = (string) $videoId;
+                }
             }
 
-            if (Cache::add("lakeview-filament:page-check:{$videoId}", true, 60)) {
-                $asked[] = $videoId;
+            $this->checkAtOnce($asked, $this->lastKnownOf($asked));
+        }, 'lakeview-filament:sitemap-check');
+
+        return function (array $videoIds) use (&$lastChecks, &$hasTable): array {
+            $videoIds = array_values(array_filter(array_unique($videoIds), self::canBeId(...)));
+
+            if (! $hasTable || $videoIds === []) {
+                return [];
             }
-        }
 
-        if ($asked !== []) {
-            defer(fn () => $this->checkAtOnce($asked, $copies), 'lakeview-filament:sitemap-check');
-        }
+            try {
+                $copies = StatusCopy::findMany($videoIds)->keyBy('video_id')->all();
+            } catch (QueryException $exception) {
+                report(BrokenSetup::noTable($exception, $this->howToAddTable));
+                $hasTable = false;
+                $lastChecks = [];
 
-        return $copies;
+                return [];
+            }
+
+            foreach ($videoIds as $videoId) {
+                if (self::isOldForPage($copies[$videoId] ?? null)) {
+                    $lastChecks[$videoId] = isset($copies[$videoId]) ? $copies[$videoId]->checked_at->getTimestamp() : 0;
+                }
+            }
+
+            return $copies;
+        };
     }
 
     /**

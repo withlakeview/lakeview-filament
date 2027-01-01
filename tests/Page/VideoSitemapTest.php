@@ -2,7 +2,10 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Schema;
 use Lakeview\Filament\LakeviewFilamentServiceProvider;
+use Lakeview\Filament\Library\BrokenSetup;
 use Lakeview\Filament\Library\StatusCopy;
 use Lakeview\Filament\Library\VideoLibrary;
 use Lakeview\Filament\Sitemap\VideoSitemap;
@@ -213,6 +216,20 @@ it('asks Lakeview about 50 Videos at most after one answer, those that waited lo
     $lakeview->assertSentCount(51);
     expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toHaveCount(51);
     $lakeview->assertSentCount(51);
+});
+
+it('says once how to add the table of the Status Copies when it is missing, and asks Lakeview nothing', function () {
+    Schema::drop('lakeview_status_copies');
+    Exceptions::fake();
+    Saloon::fake([GetRequest::class => Lakeview::video('vid-1', listedVideo())]);
+    // More records than one query reads.
+    Lesson::insert(array_map(static fn (int $number): array => ['title' => 'Knots', 'video_id' => "vid-{$number}"], range(1, 501)));
+    registerLessons();
+
+    expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toBe([]);
+    Exceptions::assertReportedCount(1);
+    Exceptions::assertReported(fn (BrokenSetup $problem) => str_contains($problem->getMessage(), 'php artisan vendor:publish --tag=lakeview-filament-migrations'));
+    Saloon::assertNothingSent();
 });
 
 it('is an index of numbered files past the limit of addresses in one file, as the WordPress plugin does', function () {
