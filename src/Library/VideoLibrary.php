@@ -61,6 +61,12 @@ final readonly class VideoLibrary
     /** After this time, a public page asks Lakeview again, also for a Video that is ready. */
     private const int PAGE_COPY_HOURS = 12;
 
+    /** How many Videos one answer of the video sitemap asks for, after it is sent. */
+    private const int SITEMAP_CHECKS = 50;
+
+    /** How many Status Copies one query reads. */
+    private const int READ_AT_ONCE = 500;
+
     /** How many letters Lakeview takes in a title, and in a search for one. */
     private const int LONGEST_TITLE = 255;
 
@@ -300,13 +306,70 @@ final readonly class VideoLibrary
     {
         $known = $this->lastKnownOf($videoIds);
 
-        $requests = collect($videoIds)
+        return $this->checkAtOnce(array_values(collect($videoIds)
             ->unique()
             ->reject(static fn (string $videoId): bool => isset($known[$videoId]) && $known[$videoId]->isFinal())
             ->sortBy(static fn (string $videoId): int => isset($known[$videoId]) ? $known[$videoId]->checked_at->getTimestamp() : 0)
             ->take(self::CHECKED_AT_ONCE)
-            ->mapWithKeys(static fn (string $videoId): array => [$videoId => new GetRequest($videoId)])
-            ->all();
+            ->all()), $known);
+    }
+
+    /**
+     * The Status Copies for the video sitemap, without a call to Lakeview. When a copy is missing
+     * or old, as for a page, Lakeview is asked after the answer is sent: for 50 Videos at most, those
+     * that waited longest first, and for each Video at most once a minute. A Video without a valid
+     * ID is not in the answer.
+     *
+     * @param  list<string>  $videoIds
+     * @return array<string, StatusCopy> By Video ID.
+     */
+    public function lastKnownForSitemap(array $videoIds): array
+    {
+        $videoIds = array_values(array_filter(array_unique($videoIds), self::canBeId(...)));
+        $copies = [];
+
+        // A database takes only so many IDs in one query.
+        foreach (array_chunk($videoIds, self::READ_AT_ONCE) as $chunk) {
+            $copies += $this->lastKnownOf($chunk);
+        }
+
+        $waiting = collect($videoIds)
+            ->filter(static fn (string $videoId): bool => self::isOldForPage($copies[$videoId] ?? null))
+            ->sortBy(static fn (string $videoId): int => isset($copies[$videoId]) ? $copies[$videoId]->checked_at->getTimestamp() : 0);
+        $asked = [];
+
+        foreach ($waiting as $videoId) {
+            if (count($asked) === self::SITEMAP_CHECKS) {
+                break;
+            }
+
+            if (Cache::add("lakeview-filament:page-check:{$videoId}", true, 60)) {
+                $asked[] = $videoId;
+            }
+        }
+
+        if ($asked !== []) {
+            defer(fn () => $this->checkAtOnce($asked, $copies), 'lakeview-filament:sitemap-check');
+        }
+
+        return $copies;
+    }
+
+    /**
+     * Asks Lakeview for these Videos at the same time, 10 at once, and keeps the answers as their
+     * Status Copies.
+     *
+     * @param  list<string>  $videoIds
+     * @param  array<string, StatusCopy>  $known  The copies that the database has, by Video ID.
+     * @return list<StatusCopy> Only of the Videos that Lakeview gave a clear answer for.
+     */
+    private function checkAtOnce(array $videoIds, array $known): array
+    {
+        $requests = [];
+
+        foreach ($videoIds as $videoId) {
+            $requests[$videoId] = new GetRequest($videoId);
+        }
 
         if ($requests === []) {
             return [];
@@ -461,14 +524,19 @@ final readonly class VideoLibrary
         }
 
         $copy = $this->lastKnown($videoId);
-        $isOld = $copy === null || $copy->search_listing === null || $copy->checked_at->lt(now()->subHours(self::PAGE_COPY_HOURS));
         $check = "lakeview-filament:page-check:{$videoId}";
 
-        if ($isOld && Cache::add($check, true, 60)) {
+        if (self::isOldForPage($copy) && Cache::add($check, true, 60)) {
             defer(fn () => $this->checkForPage($videoId), $check);
         }
 
         return $copy;
+    }
+
+    /** A copy from before the Search markup is old too, because it does not know the switch "Show in search results". */
+    private static function isOldForPage(?StatusCopy $copy): bool
+    {
+        return $copy === null || $copy->search_listing === null || $copy->checked_at->lt(now()->subHours(self::PAGE_COPY_HOURS));
     }
 
     /** Nobody waits for this answer. It reports only a broken setup, and the next try repairs the rest. */

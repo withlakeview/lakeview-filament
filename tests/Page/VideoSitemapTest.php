@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Lakeview\Filament\Library\StatusCopy;
 use Lakeview\Filament\Library\VideoLibrary;
 use Lakeview\Filament\Sitemap\VideoSitemap;
 use Lakeview\Filament\Tests\Support\Lakeview;
@@ -33,6 +34,7 @@ function knownVideos(array $videos): MockClient
     foreach (array_keys($videos) as $videoId) {
         app(VideoLibrary::class)->check((string) $videoId);
     }
+    MockClient::destroyGlobal();
 
     return Saloon::fake([GetRequest::class => $answer]);
 }
@@ -168,4 +170,67 @@ it('lists the records of each registration, only those of its query, and each pa
         expect(texts($sitemap, '/s:urlset/s:url/s:loc'))->toBe(["http://localhost/lessons/{$lesson->getKey()}", "http://localhost/chapters/{$chapter->getKey()}"])
             ->and(texts($sitemap, '/s:urlset/s:url/video:video/video:title'))->toBe(['Tying a bowline', 'A reef knot', 'A reef knot']);
     }
+});
+
+/** Registers each lesson, at `/lessons/{id}`. */
+function registerLessons(): void
+{
+    VideoSitemap::pages(Lesson::query(), fn (Lesson $lesson) => url("/lessons/{$lesson->getKey()}"));
+}
+
+it('answers from the Status Copies of the last 12 hours, and asks Lakeview nothing', function () {
+    knownVideos(['vid-1' => listedVideo(), 'vid-2' => listedVideo(['search_listing' => false, 'search_markup' => null])]);
+    Lesson::factory()->create(['video_id' => 'vid-1']);
+    Lesson::factory()->create(['video_id' => 'vid-2']);
+    registerLessons();
+    $this->travel(11)->hours();
+
+    expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toHaveCount(1);
+    Saloon::assertNothingSent();
+});
+
+it('asks Lakeview after the answer is sent when the Status Copy is missing or old, and lists the Video from a later request', function (?array $copy, int $first) {
+    if ($copy !== null) {
+        StatusCopy::create(['video_id' => 'vid-1', 'status' => 'ready', 'title' => 'Tying a bowline', ...$copy]);
+    }
+    $lakeview = Saloon::fake([GetRequest::class => Lakeview::video('vid-1', listedVideo(['title' => 'Asked']))]);
+    Lesson::factory()->create(['video_id' => 'vid-1']);
+    registerLessons();
+
+    expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toHaveCount($first);
+    $lakeview->assertSentCount(1);
+    expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toHaveCount(1);
+    $lakeview->assertSentCount(1);
+})->with([
+    'no copy' => [null, 0],
+    'from before the Search markup' => [['checked_at' => now(), 'search_listing' => null], 0],
+    'checked 13 hours ago' => [['checked_at' => now()->subHours(13), 'search_listing' => false], 0],
+    'listed, checked 13 hours ago' => [['checked_at' => now()->subHours(13), 'search_listing' => true, 'search_markup' => ['video_object' => VIDEO_OBJECT, 'key_moments' => []]], 1],
+]);
+
+it('asks Lakeview about 50 Videos at most after one answer, those that waited longest first, and about the rest after the next', function () {
+    $videos = [];
+    foreach (range(1, 51) as $number) {
+        $videos[sprintf('vid-%02d', $number)] = listedVideo();
+    }
+    $lakeview = knownVideos($videos);
+    StatusCopy::query()->update(['checked_at' => now()->subDay()]);
+    StatusCopy::query()->whereKey('vid-01')->update(['checked_at' => now()->subHours(13)]);
+    foreach (array_keys($videos) as $videoId) {
+        Lesson::factory()->create(['video_id' => $videoId]);
+    }
+    registerLessons();
+
+    sitemap();
+    $asked = [];
+    $lakeview->assertSentCount(50);
+    foreach ($lakeview->getRecordedResponses() as $response) {
+        $asked[] = basename((string) parse_url($response->getPendingRequest()->getUrl(), PHP_URL_PATH));
+    }
+    expect($asked)->not->toContain('vid-01');
+
+    sitemap();
+    $lakeview->assertSentCount(51);
+    expect(texts(sitemap(), '/s:urlset/s:url/s:loc'))->toHaveCount(51);
+    $lakeview->assertSentCount(51);
 });

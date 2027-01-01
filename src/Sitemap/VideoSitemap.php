@@ -17,6 +17,9 @@ use Lakeview\Filament\Library\VideoLibrary;
  */
 final class VideoSitemap
 {
+    /** How many records one query reads, so that a site with many records has them in its memory. */
+    private const int RECORDS_AT_ONCE = 500;
+
     /** @var list<array{records: Builder<covariant Model>, url: Closure, video: string}> The address of a page is a `Closure(TModel): string`. */
     private array $registrations = [];
 
@@ -61,21 +64,26 @@ final class VideoSitemap
     /** @return array<string, list<array<string, mixed>>> The `VideoObject` of each listed Video, by the address of its page. */
     private function listedPages(): array
     {
-        $pages = [];
+        $shown = [];
 
         foreach ($this->registrations as $registration) {
-            foreach ((clone $registration['records'])->lazy() as $record) {
+            foreach ((clone $registration['records'])->lazy(self::RECORDS_AT_ONCE) as $record) {
                 $videoId = $record->getAttribute($registration['video']);
 
-                if (! is_string($videoId) || $videoId === '') {
-                    continue;
+                if (is_string($videoId) && $videoId !== '') {
+                    $shown[] = [URL::to(($registration['url'])($record)), $videoId];
                 }
+            }
+        }
 
-                $markup = $this->library->lastKnown($videoId)?->search_markup;
+        $copies = $this->library->lastKnownForSitemap(array_column($shown, 1));
+        $pages = [];
 
-                if ($markup !== null && self::canBeListed($markup['video_object'])) {
-                    $pages[URL::to(($registration['url'])($record))][] = $markup['video_object'];
-                }
+        foreach ($shown as [$loc, $videoId]) {
+            $video = $copies[$videoId]->search_markup['video_object'] ?? null;
+
+            if ($video !== null && self::canBeListed($video)) {
+                $pages[$loc][] = $video;
             }
         }
 
