@@ -11,6 +11,9 @@
         <testsuite name="Page">
             <directory>tests/Page</directory>
         </testsuite>
+        <testsuite name="Site">
+            <directory>tests/Site</directory>
+        </testsuite>
         <testsuite name="Browser">
             <directory>tests/Browser</directory>
         </testsuite>

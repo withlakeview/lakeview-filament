@@ -7,56 +7,9 @@ use Lakeview\Filament\Library\VideoLibrary;
 use Lakeview\Filament\Sitemap\VideoSitemap;
 use Lakeview\Filament\Tests\Support\Lakeview;
 use Lakeview\Sdk\Requests\Videos\GetRequest;
-use Saloon\Http\Faking\MockClient;
-use Saloon\Http\PendingRequest;
 use Saloon\Laravel\Facades\Saloon;
 use Workbench\App\Models\Chapter;
 use Workbench\App\Models\Lesson;
-
-const SITEMAPS = 'http://www.sitemaps.org/schemas/sitemap/0.9';
-const VIDEO_SITEMAPS = 'http://www.google.com/schemas/sitemap-video/1.1';
-
-/**
- * Lakeview answers with these Videos, by ID. Their Status Copies keep what it said, as after a check in
- * the panel. The calls of that check are then forgotten, so that a test counts only its own.
- *
- * @param  array<string, array<string, mixed>>  $videos  The attributes of each Video.
- */
-function knownVideos(array $videos): MockClient
-{
-    $answer = static fn (PendingRequest $request) => Lakeview::video(
-        $id = basename((string) parse_url($request->getUrl(), PHP_URL_PATH)),
-        $videos[$id] ?? [],
-        isset($videos[$id]) ? 200 : 404,
-    );
-
-    Saloon::fake([GetRequest::class => $answer]);
-    foreach (array_keys($videos) as $videoId) {
-        app(VideoLibrary::class)->check((string) $videoId);
-    }
-    MockClient::destroyGlobal();
-
-    return Saloon::fake([GetRequest::class => $answer]);
-}
-
-/** The answer of the address, parsed as XML, with `s` for the sitemap and `video` for Google's video tags. */
-function sitemap(string $address = '/lakeview-video-sitemap.xml'): DOMXPath
-{
-    $response = test()->get($address)->assertOk()->assertHeader('Content-Type', 'application/xml; charset=UTF-8');
-    $document = new DOMDocument;
-    expect($document->loadXML((string) $response->getContent()))->toBeTrue();
-    $xpath = new DOMXPath($document);
-    $xpath->registerNamespace('s', SITEMAPS);
-    $xpath->registerNamespace('video', VIDEO_SITEMAPS);
-
-    return $xpath;
-}
-
-/** @return list<string> The text of each element that the path finds. */
-function texts(DOMXPath $xpath, string $path): array
-{
-    return array_map(static fn (DOMNode $node): string => $node->textContent, iterator_to_array($xpath->query($path) ?: []));
-}
 
 /**
  * The tags of each `video:video`, by name, in their order.
@@ -79,26 +32,6 @@ function videosOf(DOMXPath $xpath): array
     }
 
     return $videos;
-}
-
-/** Google's shape: each `url` has a `loc` and at least one `video:video` with the tags that Google needs. */
-function expectGoogleShape(DOMXPath $xpath): void
-{
-    $urls = $xpath->query('/s:urlset/s:url') ?: [];
-    expect($urls->length)->toBeGreaterThan(0);
-
-    foreach ($urls as $url) {
-        expect($xpath->query('s:loc', $url)?->length)->toBe(1);
-        $videos = $xpath->query('video:video', $url) ?: [];
-        expect($videos->length)->toBeGreaterThan(0);
-
-        foreach ($videos as $video) {
-            foreach (['thumbnail_loc', 'title', 'description'] as $required) {
-                expect($xpath->query("video:{$required}", $video)?->length)->toBe(1);
-            }
-            expect(($xpath->query('video:content_loc | video:player_loc', $video)?->length))->toBeGreaterThan(0);
-        }
-    }
 }
 
 it('answers 404 when no records are registered', function () {
